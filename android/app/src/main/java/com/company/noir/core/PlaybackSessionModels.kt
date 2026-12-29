@@ -311,7 +311,7 @@ object GestureMath {
 
     /**
      * Converts vertical drag delta (positive dragY = down, negative dragY = up)
-     * into a normalized value in [minValue..maxValue].
+     * into a normalized value in `minValue..maxValue`.
      */
     fun applyVerticalDelta(
         startNormalized: Float,
