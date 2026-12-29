@@ -27,8 +27,9 @@ object SyncHelpers {
         return ((positionMs.toDouble() / durationMs.toDouble()) * 100.0).coerceIn(0.0, 100.0)
     }
 
-    fun isCompleted(positionMs: Long, durationMs: Long): Boolean {
-        return computeProgressPercentage(positionMs, durationMs) >= 92.0
+    fun isCompleted(positionMs: Long, durationMs: Long, thresholdPercent: Double = 95.0): Boolean {
+        val safeThreshold = thresholdPercent.coerceIn(50.0, 99.0)
+        return computeProgressPercentage(positionMs, durationMs) >= safeThreshold
     }
 
     /**

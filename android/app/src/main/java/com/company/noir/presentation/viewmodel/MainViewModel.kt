@@ -6,13 +6,24 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.company.noir.core.AudioSyncConfig
 import com.company.noir.core.BuiltinExtensions
+import com.company.noir.core.ExternalAudioMatcher
+import com.company.noir.core.NoirLogger
+import com.company.noir.core.PlaybackClassifier
+import com.company.noir.core.PlaybackContentType
+import com.company.noir.core.PlaybackLifecycleState
+import com.company.noir.core.PlaybackSessionGuard
+import com.company.noir.core.PlaybackStatusMessages
+import com.company.noir.core.PlaybackTransportType
 import com.company.noir.core.Ranking
+import com.company.noir.core.ResumeDecision
+import com.company.noir.core.ResumePolicy
 import com.company.noir.core.SmartRankPreferences
 import com.company.noir.core.SmartSourceRanker
 import com.company.noir.data.local.LivePlaylistEntity
 import com.company.noir.data.model.AppRemoteConfig
 import com.company.noir.data.model.AppSettings
 import com.company.noir.data.model.DeviceRecord
+import com.company.noir.data.model.EpisodeItem
 import com.company.noir.data.model.ExtensionConfigBackup
 import com.company.noir.data.model.ExtensionInstallPreview
 import com.company.noir.data.model.ExtensionItem
@@ -34,6 +45,7 @@ import com.company.noir.data.remote.firebase.SyncHelpers
 import com.company.noir.data.repository.NoirRepository
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +70,60 @@ data class HomeFeedState(
 )
 
 data class PlayerSession(
+    val playbackSessionId: Long = 0L,
+    val media: MediaItem,
+    val primaryStream: StreamSource,
+    val externalAudioStream: StreamSource? = null,
+    val externalAudioTrackLabel: String? = null,
+    val localAudioUri: String? = null,
+    val localAudioLabel: String? = null,
+    val availableStreams: List<StreamSource> = emptyList(),
+    val episodeId: String? = null,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val episodeTitle: String? = null,
+    val initialPositionMs: Long = 0L,
+    val initialAudioOffsetMs: Long = 0L,
+    val subtitles: List<SubtitleTrackInfo> = emptyList(),
+    val contentType: PlaybackContentType = PlaybackContentType.DIRECT_VIDEO,
+    val transportType: PlaybackTransportType = PlaybackTransportType.HTTP_PROGRESSIVE,
+    val lifecycleState: PlaybackLifecycleState = PlaybackLifecycleState.PREPARING_DIRECT_STREAM,
+    val loadingMessage: String? = null,
+    val errorMessage: String? = null,
+    val previousEpisode: EpisodeItem? = null,
+    val nextEpisode: EpisodeItem? = null,
+    val historyEpochAtStart: Long = 0L,
+    val sourceVersion: Int = 0
+) {
+    val isLive: Boolean
+        get() = contentType == PlaybackContentType.LIVE_TV || primaryStream.isLive || media.type == MediaType.LIVE
+
+    val hasExternalAudio: Boolean
+        get() = !externalAudioStream?.url.isNullOrBlank() || !localAudioUri.isNullOrBlank()
+
+    val effectiveAudioUrl: String?
+        get() = localAudioUri?.takeIf { it.isNotBlank() } ?: externalAudioStream?.url?.takeIf { it.isNotBlank() }
+
+    val effectiveAudioHeaders: Map<String, String>
+        get() = if (!localAudioUri.isNullOrBlank()) emptyMap() else externalAudioStream?.headers.orEmpty()
+
+    val effectiveAudioSourceId: String?
+        get() = when {
+            !localAudioUri.isNullOrBlank() -> "local_${localAudioUri.hashCode()}"
+            externalAudioStream != null -> externalAudioStream.id
+            else -> null
+        }
+
+    val effectiveAudioDisplayName: String
+        get() = when {
+            !localAudioLabel.isNullOrBlank() -> localAudioLabel
+            !externalAudioTrackLabel.isNullOrBlank() -> externalAudioTrackLabel
+            externalAudioStream != null -> ExternalAudioMatcher.buildAudioSourceLabel(externalAudioStream)
+            else -> "Original Audio"
+        }
+}
+
+data class ResumePromptState(
     val media: MediaItem,
     val primaryStream: StreamSource,
     val externalAudioStream: StreamSource? = null,
@@ -65,9 +131,16 @@ data class PlayerSession(
     val season: Int? = null,
     val episode: Int? = null,
     val episodeTitle: String? = null,
-    val initialPositionMs: Long = 0L,
-    val initialAudioOffsetMs: Long = 0L,
-    val subtitles: List<SubtitleTrackInfo> = emptyList()
+    val savedPositionMs: Long,
+    val durationMs: Long,
+    val availableStreams: List<StreamSource> = emptyList(),
+    val onConfirmed: () -> Unit = {}
+)
+
+data class UndoBannerState(
+    val message: String,
+    val actionLabel: String = "Undo",
+    val token: Long = System.currentTimeMillis()
 )
 
 data class StreamSheetState(
@@ -83,7 +156,8 @@ data class StreamSheetState(
     val animeMappingSummary: String? = null,
     val sortMode: StreamSortMode = StreamSortMode.SMART,
     val activeFilter: String = "All",
-    val error: String? = null
+    val error: String? = null,
+    val startFromBeginning: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -175,12 +249,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private val _resumePrompt = MutableStateFlow<ResumePromptState?>(null)
+    val resumePrompt: StateFlow<ResumePromptState?> = _resumePrompt.asStateFlow()
+
+    private val _undoBanner = MutableStateFlow<UndoBannerState?>(null)
+    val undoBanner: StateFlow<UndoBannerState?> = _undoBanner.asStateFlow()
+
     private val _isAuthBusy = MutableStateFlow(false)
     val isAuthBusy: StateFlow<Boolean> = _isAuthBusy.asStateFlow()
 
     private val _authError = MutableStateFlow<String?>(null)
     val authError: StateFlow<String?> = _authError.asStateFlow()
 
+    private val sessionGuard = PlaybackSessionGuard()
+    private var activePlaybackJob: Job? = null
+    private var activeSubtitlesJob: Job? = null
+    private var activeStreamFetchJob: Job? = null
+    private var lastClearedContinueWatching: List<WatchProgress> = emptyList()
     private var lastCloudProgressPushMs: Long = 0L
 
     init {
@@ -343,22 +428,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         media: MediaItem,
         episodeId: String? = null,
         season: Int? = null,
-        episode: Int? = null
+        episode: Int? = null,
+        startFromBeginning: Boolean = false
     ) {
+        activeStreamFetchJob?.cancel()
+        val parsedSeason = season ?: media.episodes.find { it.id == episodeId }?.season
+        val parsedEpisode = episode ?: media.episodes.find { it.id == episodeId }?.episode
         _streamSheet.value = StreamSheetState(
             isOpen = true,
             media = media,
             episodeId = episodeId,
-            season = season,
-            episode = episode,
-            isLoading = true
+            season = parsedSeason,
+            episode = parsedEpisode,
+            isLoading = true,
+            startFromBeginning = startFromBeginning
         )
-        viewModelScope.launch {
+        activeStreamFetchJob = viewModelScope.launch {
             val batch = repository.fetchStreamsAcrossProvidersBatch(
                 media = media,
                 episodeId = episodeId,
-                season = season,
-                episode = episode
+                season = parsedSeason,
+                episode = parsedEpisode
             )
             val ranked = SmartSourceRanker.rankStreams(
                 batch.streams,
@@ -371,6 +461,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Keep selected media updated if AniList IDs/episodes were resolved
             if (_selectedMedia.value?.id == batch.resolvedMedia.id) {
                 _selectedMedia.value = batch.resolvedMedia
+            }
+            // Keep active player session's available streams refreshed when matching content
+            val active = _playerSession.value
+            if (active != null && active.media.id == batch.resolvedMedia.id && !active.isLive) {
+                _playerSession.update { cur ->
+                    if (cur != null && cur.media.id == batch.resolvedMedia.id) {
+                        cur.copy(availableStreams = ranked)
+                    } else cur
+                }
             }
             _streamSheet.update {
                 it.copy(
@@ -451,6 +550,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun dismissResumePrompt() {
+        _resumePrompt.value = null
+    }
+
+    fun confirmResumePrompt(resumeFromSaved: Boolean) {
+        val prompt = _resumePrompt.value ?: return
+        _resumePrompt.value = null
+        launchIsolatedPlaybackSession(
+            media = prompt.media,
+            primaryStream = prompt.primaryStream,
+            externalAudioStream = prompt.externalAudioStream,
+            episodeId = prompt.episodeId,
+            season = prompt.season,
+            episode = prompt.episode,
+            episodeTitle = prompt.episodeTitle,
+            explicitStartPositionMs = if (resumeFromSaved) prompt.savedPositionMs else 0L,
+            availableStreamsOverride = prompt.availableStreams
+        )
+        prompt.onConfirmed()
+    }
+
     fun startPlayback(
         media: MediaItem,
         primaryStream: StreamSource,
@@ -458,31 +578,209 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         episodeId: String? = null,
         season: Int? = null,
         episode: Int? = null,
-        episodeTitle: String? = null
+        episodeTitle: String? = null,
+        startFromBeginning: Boolean = false,
+        preserveCurrentPosition: Boolean = false,
+        currentPositionOverrideMs: Long = 0L,
+        onReadyToNavigate: () -> Unit = {}
     ) {
-        viewModelScope.launch {
-            val existingProgress = continueWatching.value.find { it.mediaId == media.id }
-            val syncCfg = repository.getAudioSyncConfig(activeProfileId.value, media.id)
-            val subtitles = if (primaryStream.isLive) emptyList() else {
-                repository.fetchSubtitlesAcrossProviders(media, episodeId)
+        val epObj = media.episodes.find { it.id == episodeId }
+            ?: _selectedMedia.value?.takeIf { it.id == media.id }?.episodes?.find { it.id == episodeId }
+        val resolvedSeason = season ?: epObj?.season
+        val resolvedEpisode = episode ?: epObj?.episode
+        val resolvedEpisodeTitle = episodeTitle ?: epObj?.title
+        val currentAvailable = _streamSheet.value.streams
+            .takeIf { _streamSheet.value.media?.id == media.id && it.isNotEmpty() }
+            ?: _playerSession.value?.takeIf { it.media.id == media.id }?.availableStreams
+            ?: listOf(primaryStream)
+
+        val contentType = PlaybackClassifier.classifyContentType(primaryStream, media.type)
+        val isLive = contentType == PlaybackContentType.LIVE_TV
+        val existingActive = _playerSession.value
+        val isSameContentSwitch = preserveCurrentPosition &&
+            existingActive != null &&
+            !existingActive.isLive &&
+            existingActive.media.id == media.id &&
+            (existingActive.season ?: 0) == (resolvedSeason ?: 0) &&
+            (existingActive.episode ?: 0) == (resolvedEpisode ?: 0)
+
+        // Exact episode-aware lookup (never reuse another movie or another episode's timestamp).
+        val matchingProgress = if (isLive) null else continueWatching.value.find {
+            it.mediaId == media.id &&
+                (it.season ?: 0) == (resolvedSeason ?: 0) &&
+                (it.episode ?: 0) == (resolvedEpisode ?: 0)
+        }
+
+        val decision = ResumePolicy.decide(
+            isLive = isLive,
+            isSameActiveSessionSwitch = isSameContentSwitch,
+            currentActivePositionMs = currentPositionOverrideMs,
+            explicitStartFromBeginning = startFromBeginning,
+            savedProgress = matchingProgress,
+            targetMediaId = media.id,
+            targetSeason = resolvedSeason,
+            targetEpisode = resolvedEpisode,
+            completionThresholdPercent = settings.value.completionThresholdPercent
+        )
+
+        when (decision) {
+            is ResumeDecision.PromptResume -> {
+                NoirLogger.i(
+                    NoirLogger.TAG_SESSION,
+                    "Prompting resume for ${media.id} s=${resolvedSeason ?: 0} e=${resolvedEpisode ?: 0} pos=${decision.savedPositionMs}ms"
+                )
+                _streamSheet.update { it.copy(isOpen = false) }
+                _resumePrompt.value = ResumePromptState(
+                    media = media,
+                    primaryStream = primaryStream,
+                    externalAudioStream = externalAudioStream,
+                    episodeId = episodeId,
+                    season = resolvedSeason,
+                    episode = resolvedEpisode,
+                    episodeTitle = resolvedEpisodeTitle,
+                    savedPositionMs = decision.savedPositionMs,
+                    durationMs = decision.durationMs,
+                    availableStreams = currentAvailable,
+                    onConfirmed = onReadyToNavigate
+                )
             }
-            _streamSheet.update { it.copy(isOpen = false) }
-            _playerSession.value = PlayerSession(
-                media = media,
-                primaryStream = primaryStream,
-                externalAudioStream = externalAudioStream,
-                episodeId = episodeId,
+            is ResumeDecision.PreservePositionForSourceSwitch -> {
+                launchIsolatedPlaybackSession(
+                    media = media,
+                    primaryStream = primaryStream,
+                    externalAudioStream = externalAudioStream,
+                    episodeId = episodeId,
+                    season = resolvedSeason,
+                    episode = resolvedEpisode,
+                    episodeTitle = resolvedEpisodeTitle,
+                    explicitStartPositionMs = decision.currentPositionMs,
+                    availableStreamsOverride = currentAvailable
+                )
+                onReadyToNavigate()
+            }
+            ResumeDecision.StartAtZero -> {
+                launchIsolatedPlaybackSession(
+                    media = media,
+                    primaryStream = primaryStream,
+                    externalAudioStream = externalAudioStream,
+                    episodeId = episodeId,
+                    season = resolvedSeason,
+                    episode = resolvedEpisode,
+                    episodeTitle = resolvedEpisodeTitle,
+                    explicitStartPositionMs = 0L,
+                    availableStreamsOverride = currentAvailable
+                )
+                onReadyToNavigate()
+            }
+        }
+    }
+
+    private fun launchIsolatedPlaybackSession(
+        media: MediaItem,
+        primaryStream: StreamSource,
+        externalAudioStream: StreamSource?,
+        episodeId: String?,
+        season: Int?,
+        episode: Int?,
+        episodeTitle: String?,
+        explicitStartPositionMs: Long,
+        availableStreamsOverride: List<StreamSource>
+    ) {
+        // Cancel ALL stale background work from any prior session (torrent/VOD/Live TV).
+        activePlaybackJob?.cancel()
+        activeSubtitlesJob?.cancel()
+        _resumePrompt.value = null
+        _streamSheet.update { it.copy(isOpen = false) }
+
+        val contentType = PlaybackClassifier.classifyContentType(primaryStream, media.type)
+        val transportType = PlaybackClassifier.classifyTransportType(primaryStream, contentType)
+        val initialState = PlaybackClassifier.initialPreparingState(contentType)
+        val sessionId = sessionGuard.startSession(contentType)
+        val historyEpoch = repository.currentHistoryEpoch()
+        val isLive = contentType == PlaybackContentType.LIVE_TV
+
+        val sourceMedia = _selectedMedia.value?.takeIf { it.id == media.id } ?: media
+        val sortedEps = sourceMedia.episodes.sortedWith(compareBy({ it.season }, { it.episode }))
+        val epIdx = if (episodeId != null) sortedEps.indexOfFirst { it.id == episodeId }
+        else if (season != null && episode != null) sortedEps.indexOfFirst { it.season == season && it.episode == episode }
+        else -1
+        val prevEp = if (epIdx > 0) sortedEps[epIdx - 1] else null
+        val nextEp = if (epIdx >= 0 && epIdx < sortedEps.lastIndex) sortedEps[epIdx + 1] else null
+
+        val logTag = if (isLive) NoirLogger.TAG_LIVE_TV else if (contentType == PlaybackContentType.TORRENT) NoirLogger.TAG_TORRENT else NoirLogger.TAG_SESSION
+        NoirLogger.i(
+            logTag,
+            "Start session=$sessionId type=$contentType transport=$transportType state=$initialState media=${media.id} s=${season ?: 0} e=${episode ?: 0} startPos=${explicitStartPositionMs}ms",
+            primaryStream.url
+        )
+
+        // Publish clean session immediately so Live TV NEVER flashes stale movie/torrent UI.
+        _playerSession.value = PlayerSession(
+            playbackSessionId = sessionId,
+            media = sourceMedia,
+            primaryStream = primaryStream,
+            externalAudioStream = if (isLive) null else externalAudioStream,
+            availableStreams = if (isLive) listOf(primaryStream) else availableStreamsOverride.ifEmpty { listOf(primaryStream) },
+            episodeId = episodeId,
+            season = season,
+            episode = episode,
+            episodeTitle = episodeTitle,
+            initialPositionMs = if (isLive) 0L else explicitStartPositionMs.coerceAtLeast(0L),
+            initialAudioOffsetMs = 0L,
+            subtitles = emptyList(),
+            contentType = contentType,
+            transportType = transportType,
+            lifecycleState = initialState,
+            loadingMessage = PlaybackStatusMessages.messageFor(contentType, initialState),
+            errorMessage = null,
+            previousEpisode = if (isLive) null else prevEp,
+            nextEpisode = if (isLive) null else nextEp,
+            historyEpochAtStart = historyEpoch,
+            sourceVersion = 0
+        )
+
+        if (isLive) return
+
+        // Load persisted per-movie/episode/source audio sync offset and subtitles gated by sessionId.
+        activePlaybackJob = viewModelScope.launch {
+            val syncCfg = repository.getAudioSyncConfig(
+                profileId = activeProfileId.value,
+                mediaId = media.id,
                 season = season,
                 episode = episode,
-                episodeTitle = episodeTitle,
-                initialPositionMs = if (existingProgress?.completed == false) existingProgress.positionMs else 0L,
-                initialAudioOffsetMs = syncCfg?.audioOffsetMs ?: existingProgress?.preferredAudioOffsetMs ?: 0L,
-                subtitles = subtitles
+                videoSourceId = primaryStream.id,
+                audioSourceId = externalAudioStream?.id
             )
+            if (!sessionGuard.isCurrent(sessionId)) return@launch
+            if (syncCfg != null && syncCfg.audioOffsetMs != 0L) {
+                _playerSession.update { cur ->
+                    if (cur?.playbackSessionId == sessionId) {
+                        cur.copy(initialAudioOffsetMs = syncCfg.audioOffsetMs)
+                    } else cur
+                }
+                NoirLogger.d(NoirLogger.TAG_AUDIO_SYNC, "Loaded offset=${syncCfg.audioOffsetMs}ms for session=$sessionId")
+            }
+        }
+
+        activeSubtitlesJob = viewModelScope.launch {
+            val subs = runCatching { repository.fetchSubtitlesAcrossProviders(media, episodeId) }
+                .getOrDefault(emptyList())
+            if (!sessionGuard.isCurrent(sessionId)) return@launch
+            _playerSession.update { cur ->
+                if (cur?.playbackSessionId == sessionId && !cur.isLive) {
+                    cur.copy(subtitles = subs)
+                } else cur
+            }
         }
     }
 
     fun playLiveChannel(channel: LiveTvChannel) {
+        // Immediately wipe stale VOD/torrent session state before launching Live TV.
+        activePlaybackJob?.cancel()
+        activeSubtitlesJob?.cancel()
+        _resumePrompt.value = null
+        _streamSheet.update { it.copy(isOpen = false) }
+
         val media = MediaItem(
             id = channel.id,
             title = channel.name,
@@ -502,51 +800,273 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             hasTamilAudio = channel.isTamil,
             headers = channel.headers
         )
-        startPlayback(media, stream)
+        NoirLogger.i(NoirLogger.TAG_LIVE_TV, "Launching live channel=${channel.name}", channel.url)
+        launchIsolatedPlaybackSession(
+            media = media,
+            primaryStream = stream,
+            externalAudioStream = null,
+            episodeId = null,
+            season = null,
+            episode = null,
+            episodeTitle = channel.currentProgram?.title,
+            explicitStartPositionMs = 0L,
+            availableStreamsOverride = listOf(stream)
+        )
+    }
+
+    fun updatePlaybackLifecycleState(
+        sessionId: Long,
+        state: PlaybackLifecycleState,
+        errorMessage: String? = null
+    ) {
+        if (!sessionGuard.isCurrent(sessionId)) return
+        _playerSession.update { cur ->
+            if (cur == null || cur.playbackSessionId != sessionId) return@update cur
+            val safeState = sessionGuard.sanitizeState(cur.contentType, state)
+            cur.copy(
+                lifecycleState = safeState,
+                loadingMessage = PlaybackStatusMessages.messageFor(cur.contentType, safeState),
+                errorMessage = if (safeState == PlaybackLifecycleState.ERROR) errorMessage else null
+            )
+        }
+    }
+
+    fun switchVideoSourceInPlayer(newStream: StreamSource, currentPositionMs: Long) {
+        val cur = _playerSession.value ?: return
+        if (cur.isLive) return
+        val sessionId = cur.playbackSessionId
+        if (!sessionGuard.isCurrent(sessionId)) return
+        val newContentType = PlaybackClassifier.classifyContentType(newStream, cur.media.type)
+        val newTransport = PlaybackClassifier.classifyTransportType(newStream, newContentType)
+        val prepState = PlaybackClassifier.initialPreparingState(newContentType)
+
+        NoirLogger.i(
+            NoirLogger.TAG_VIDEO_SOURCE,
+            "Switching video source session=$sessionId from=${cur.primaryStream.id} to=${newStream.id} preservePos=${currentPositionMs}ms",
+            newStream.url
+        )
+
+        _playerSession.update { session ->
+            if (session == null || session.playbackSessionId != sessionId) return@update session
+            session.copy(
+                primaryStream = newStream,
+                initialPositionMs = currentPositionMs.coerceAtLeast(0L),
+                contentType = newContentType,
+                transportType = newTransport,
+                lifecycleState = prepState,
+                loadingMessage = PlaybackStatusMessages.messageFor(newContentType, prepState),
+                errorMessage = null,
+                sourceVersion = session.sourceVersion + 1
+            )
+        }
+
+        // Load saved offset for the new video+audio source combination
+        viewModelScope.launch {
+            val saved = repository.getAudioSyncConfig(
+                profileId = activeProfileId.value,
+                mediaId = cur.media.id,
+                season = cur.season,
+                episode = cur.episode,
+                videoSourceId = newStream.id,
+                audioSourceId = cur.effectiveAudioSourceId
+            )
+            if (!sessionGuard.isCurrent(sessionId)) return@launch
+            if (saved != null) {
+                _playerSession.update { s ->
+                    if (s?.playbackSessionId == sessionId) s.copy(initialAudioOffsetMs = saved.audioOffsetMs) else s
+                }
+            }
+        }
+    }
+
+    fun selectExternalAudioInPlayer(
+        audioStream: StreamSource,
+        trackLabel: String? = null,
+        currentPositionMs: Long
+    ) {
+        val cur = _playerSession.value ?: return
+        if (cur.isLive) return
+        val sessionId = cur.playbackSessionId
+        if (!sessionGuard.isCurrent(sessionId)) return
+
+        val resolvedLabel = trackLabel ?: ExternalAudioMatcher.buildAudioSourceLabel(audioStream)
+        NoirLogger.i(
+            NoirLogger.TAG_AUDIO_SOURCE,
+            "Merging external audio session=$sessionId audioStream=${audioStream.id} label=$resolvedLabel pos=${currentPositionMs}ms",
+            audioStream.url
+        )
+        _playerSession.update { session ->
+            if (session == null || session.playbackSessionId != sessionId) return@update session
+            session.copy(
+                externalAudioStream = audioStream,
+                externalAudioTrackLabel = resolvedLabel,
+                localAudioUri = null,
+                localAudioLabel = null,
+                initialPositionMs = currentPositionMs.coerceAtLeast(0L),
+                lifecycleState = PlaybackLifecycleState.PREPARING_EXTERNAL_AUDIO,
+                loadingMessage = PlaybackStatusMessages.messageFor(
+                    session.contentType,
+                    PlaybackLifecycleState.PREPARING_EXTERNAL_AUDIO
+                ),
+                errorMessage = null,
+                sourceVersion = session.sourceVersion + 1
+            )
+        }
+
+        viewModelScope.launch {
+            val saved = repository.getAudioSyncConfig(
+                profileId = activeProfileId.value,
+                mediaId = cur.media.id,
+                season = cur.season,
+                episode = cur.episode,
+                videoSourceId = cur.primaryStream.id,
+                audioSourceId = audioStream.id
+            )
+            if (!sessionGuard.isCurrent(sessionId)) return@launch
+            _playerSession.update { s ->
+                if (s?.playbackSessionId == sessionId) {
+                    s.copy(initialAudioOffsetMs = saved?.audioOffsetMs ?: 0L)
+                } else s
+            }
+        }
+    }
+
+    fun importLocalAudioFile(uriString: String, displayName: String, currentPositionMs: Long) {
+        val cur = _playerSession.value ?: return
+        if (cur.isLive) return
+        val sessionId = cur.playbackSessionId
+        if (!sessionGuard.isCurrent(sessionId)) return
+
+        NoirLogger.i(NoirLogger.TAG_AUDIO_SOURCE, "Importing local audio file=$displayName pos=${currentPositionMs}ms")
+        _playerSession.update { session ->
+            if (session == null || session.playbackSessionId != sessionId) return@update session
+            session.copy(
+                externalAudioStream = null,
+                externalAudioTrackLabel = null,
+                localAudioUri = uriString,
+                localAudioLabel = displayName.ifBlank { "Local Audio File" },
+                initialPositionMs = currentPositionMs.coerceAtLeast(0L),
+                lifecycleState = PlaybackLifecycleState.PREPARING_EXTERNAL_AUDIO,
+                loadingMessage = "Loading local audio track...",
+                errorMessage = null,
+                sourceVersion = session.sourceVersion + 1
+            )
+        }
+    }
+
+    fun resetToOriginalAudio(currentPositionMs: Long) {
+        val cur = _playerSession.value ?: return
+        val sessionId = cur.playbackSessionId
+        if (!sessionGuard.isCurrent(sessionId)) return
+        NoirLogger.i(NoirLogger.TAG_AUDIO_SOURCE, "Resetting to original embedded audio session=$sessionId pos=${currentPositionMs}ms")
+        _playerSession.update { session ->
+            if (session == null || session.playbackSessionId != sessionId) return@update session
+            session.copy(
+                externalAudioStream = null,
+                externalAudioTrackLabel = null,
+                localAudioUri = null,
+                localAudioLabel = null,
+                initialPositionMs = currentPositionMs.coerceAtLeast(0L),
+                initialAudioOffsetMs = 0L,
+                lifecycleState = PlaybackLifecycleState.PREPARING_DIRECT_STREAM,
+                loadingMessage = "Restoring original audio...",
+                errorMessage = null,
+                sourceVersion = session.sourceVersion + 1
+            )
+        }
+    }
+
+    fun playAdjacentEpisode(delta: Int) {
+        val cur = _playerSession.value ?: return
+        val target = if (delta < 0) cur.previousEpisode else cur.nextEpisode
+        if (target == null) return
+        NoirLogger.i(NoirLogger.TAG_SESSION, "Switching to adjacent episode S${target.season}E${target.episode}")
+        openStreamSheet(
+            media = cur.media,
+            episodeId = target.id,
+            season = target.season,
+            episode = target.episode
+        )
     }
 
     fun updatePlaybackProgress(
+        sessionId: Long,
         media: MediaItem,
         positionMs: Long,
         durationMs: Long,
         audioOffsetMs: Long,
+        lifecycleState: PlaybackLifecycleState,
+        hadError: Boolean = false,
         forceCloudFlush: Boolean = false
     ) {
-        if (media.type == MediaType.LIVE || durationMs <= 0L) return
+        if (!sessionGuard.isCurrent(sessionId)) {
+            NoirLogger.d(NoirLogger.TAG_HISTORY, "Ignored stale progress callback for session=$sessionId")
+            return
+        }
+        val active = _playerSession.value ?: return
+        if (active.playbackSessionId != sessionId) return
+        if (!ResumePolicy.shouldSaveProgress(active.isLive, lifecycleState, positionMs, durationMs, hadError)) {
+            return
+        }
         val now = System.currentTimeMillis()
         val shouldPushCloud = forceCloudFlush || (now - lastCloudProgressPushMs) >= 60_000L
         if (shouldPushCloud) lastCloudProgressPushMs = now
+        val epoch = active.historyEpochAtStart
+        val epId = active.episodeId
+        val season = active.season
+        val episode = active.episode
+        val episodeTitle = active.episodeTitle
         viewModelScope.launch {
             repository.saveWatchProgress(
-                activeProfileId.value,
-                WatchProgress(
+                profileId = activeProfileId.value,
+                progress = WatchProgress(
                     mediaId = media.id,
                     title = media.title,
                     type = media.type,
                     posterUrl = media.posterUrl,
                     backdropUrl = media.backdropUrl,
-                    season = _playerSession.value?.season,
-                    episode = _playerSession.value?.episode,
-                    episodeTitle = _playerSession.value?.episodeTitle,
+                    episodeId = epId,
+                    season = season,
+                    episode = episode,
+                    episodeTitle = episodeTitle,
                     positionMs = positionMs,
                     durationMs = durationMs,
                     preferredAudioOffsetMs = audioOffsetMs
                 ),
-                pushCloud = shouldPushCloud
+                pushCloud = shouldPushCloud,
+                expectedHistoryEpoch = epoch
             )
         }
     }
 
-    fun saveAudioOffset(mediaId: String, offsetMs: Long, languageLabel: String = "Tamil") {
+    fun saveAudioOffset(
+        mediaId: String,
+        offsetMs: Long,
+        languageLabel: String = "Tamil",
+        season: Int? = null,
+        episode: Int? = null,
+        videoSourceId: String? = null,
+        audioSourceId: String? = null
+    ) {
         viewModelScope.launch {
             repository.saveAudioSyncConfig(
-                activeProfileId.value,
-                AudioSyncConfig(mediaId = mediaId, audioOffsetMs = offsetMs, languageLabel = languageLabel)
+                profileId = activeProfileId.value,
+                config = AudioSyncConfig(mediaId = mediaId, audioOffsetMs = offsetMs, languageLabel = languageLabel),
+                season = season,
+                episode = episode,
+                videoSourceId = videoSourceId,
+                audioSourceId = audioSourceId
             )
         }
     }
 
     fun closePlayer() {
+        val prevId = _playerSession.value?.playbackSessionId
+        NoirLogger.i(NoirLogger.TAG_SESSION, "Closing player session=$prevId")
+        activePlaybackJob?.cancel()
+        activeSubtitlesJob?.cancel()
+        sessionGuard.endSession(prevId)
+        _resumePrompt.value = null
         _playerSession.value = null
     }
 
@@ -566,8 +1086,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun removeFromContinueWatching(mediaId: String) {
-        viewModelScope.launch { repository.removeContinueWatching(activeProfileId.value, mediaId) }
+    fun markWatchProgressCompleted(progress: WatchProgress) {
+        viewModelScope.launch {
+            repository.markWatchProgressCompleted(activeProfileId.value, progress)
+            showMessage("Marked \"${progress.title}\" as watched")
+        }
+    }
+
+    fun removeFromContinueWatching(mediaId: String, season: Int? = null, episode: Int? = null) {
+        viewModelScope.launch {
+            repository.removeContinueWatching(activeProfileId.value, mediaId, season, episode)
+        }
+    }
+
+    fun removeMultipleContinueWatching(items: List<WatchProgress>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            items.forEach { prog ->
+                repository.removeContinueWatching(activeProfileId.value, prog.mediaId, prog.season, prog.episode)
+            }
+            showMessage("Removed ${items.size} item${if (items.size == 1) "" else "s"} from Continue Watching")
+        }
+    }
+
+    fun clearAllContinueWatching() {
+        viewModelScope.launch {
+            val snapshot = repository.clearAllContinueWatching(activeProfileId.value)
+            lastClearedContinueWatching = snapshot
+            if (snapshot.isNotEmpty()) {
+                _undoBanner.value = UndoBannerState(
+                    message = "Cleared Continue Watching (${snapshot.size})",
+                    actionLabel = "Undo"
+                )
+            } else {
+                showMessage("Continue Watching cleared")
+            }
+        }
+    }
+
+    fun undoClearContinueWatching() {
+        val snapshot = lastClearedContinueWatching
+        lastClearedContinueWatching = emptyList()
+        _undoBanner.value = null
+        if (snapshot.isNotEmpty()) {
+            viewModelScope.launch {
+                repository.restoreContinueWatchingBatch(activeProfileId.value, snapshot)
+                showMessage("Restored Continue Watching")
+            }
+        }
+    }
+
+    fun dismissUndoBanner() {
+        _undoBanner.value = null
     }
 
     fun toggleExtension(ext: ExtensionItem, enabled: Boolean) {

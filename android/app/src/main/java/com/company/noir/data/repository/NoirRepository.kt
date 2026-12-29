@@ -4,6 +4,8 @@ import android.content.Context
 import com.company.noir.core.AnimeIdResolver
 import com.company.noir.core.AudioSyncConfig
 import com.company.noir.core.BuiltinExtensions
+import com.company.noir.core.HistoryKeyBuilder
+import com.company.noir.core.NoirLogger
 import com.company.noir.core.Ranking
 import com.company.noir.core.SyncAnchorPoint
 import com.company.noir.data.local.AudioSyncConfigEntity
@@ -46,6 +48,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.concurrent.atomic.AtomicLong
 
 data class StreamFetchBatch(
     val streams: List<StreamSource>,
@@ -70,6 +73,14 @@ class NoirRepository(
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+
+    // Monotonic guard incremented whenever Continue Watching is cleared so delayed
+    // playback callbacks started before Clear All can never resurrect cleared entries.
+    private val historyClearEpoch = AtomicLong(0L)
+    @Volatile
+    private var lastHistoryClearEpochMs: Long = 0L
+
+    fun currentHistoryEpoch(): Long = historyClearEpoch.get()
 
     val settingsFlow: Flow<AppSettings> = prefs.settingsFlow
     val activeProfileIdFlow: Flow<String> = prefs.activeProfileIdFlow
@@ -116,7 +127,10 @@ class NoirRepository(
 
     fun observeContinueWatching(profileId: String): Flow<List<WatchProgress>> {
         return db.watchProgressDao().observeContinueWatching(profileId).map { rows ->
-            rows.map { it.toModel() }
+            rows
+                .map { it.toModel() }
+                .filter { it.type != MediaType.LIVE && !it.completed && it.durationMs > 0L && it.positionMs >= 0L }
+                .distinctBy { it.uniqueKey }
         }
     }
 
@@ -232,31 +246,92 @@ class NoirRepository(
         }
     }
 
-    suspend fun saveWatchProgress(profileId: String, progress: WatchProgress, pushCloud: Boolean) {
+    suspend fun saveWatchProgress(
+        profileId: String,
+        progress: WatchProgress,
+        pushCloud: Boolean,
+        expectedHistoryEpoch: Long? = null
+    ) {
+        if (progress.type == MediaType.LIVE) {
+            NoirLogger.d(NoirLogger.TAG_HISTORY, "Skipped saving Live TV item to Continue Watching: ${progress.mediaId}")
+            return
+        }
+        if (expectedHistoryEpoch != null && expectedHistoryEpoch != historyClearEpoch.get()) {
+            NoirLogger.i(NoirLogger.TAG_HISTORY, "Dropped stale progress save after Clear All for ${progress.mediaId}")
+            return
+        }
+        if (progress.durationMs <= 0L) return
+
+        val settings = prefs.settingsFlow.first()
+        val threshold = settings.completionThresholdPercent.toDouble().coerceIn(50.0, 99.0)
         val deviceId = prefs.getOrCreateDeviceId()
-        val completed = progress.completed || SyncHelpers.isCompleted(progress.positionMs, progress.durationMs)
+        val completed = progress.completed || SyncHelpers.isCompleted(progress.positionMs, progress.durationMs, threshold)
+        val now = System.currentTimeMillis()
+        if (expectedHistoryEpoch != null && now < lastHistoryClearEpochMs) return
+
         val normalized = progress.copy(
             percentage = SyncHelpers.computeProgressPercentage(progress.positionMs, progress.durationMs),
             completed = completed,
-            lastWatchedEpochMs = System.currentTimeMillis(),
+            lastWatchedEpochMs = if (progress.lastWatchedEpochMs > 0L && !pushCloud) progress.lastWatchedEpochMs else now,
             updatedByDeviceId = deviceId
         )
         db.watchProgressDao().upsert(normalized.toEntity(profileId))
+        NoirLogger.d(
+            NoirLogger.TAG_HISTORY,
+            "Saved progress key=${normalized.uniqueKey} pos=${normalized.positionMs}ms pct=${normalized.percentage.toInt()}% completed=$completed"
+        )
         if (pushCloud) {
             val uid = auth.currentUser?.uid
-            val settings = prefs.settingsFlow.first()
             if (uid != null && settings.cloudSyncEnabled && (settings.syncContinueWatching || settings.syncWatchHistory)) {
                 runCatching { cloudSync.pushWatchProgress(uid, profileId, normalized) }
             }
         }
     }
 
-    suspend fun removeContinueWatching(profileId: String, mediaId: String) {
-        db.watchProgressDao().deleteByKey("$profileId:$mediaId")
+    suspend fun removeContinueWatching(
+        profileId: String,
+        mediaId: String,
+        season: Int? = null,
+        episode: Int? = null
+    ) {
+        val exactKey = HistoryKeyBuilder.progressCompositeKey(profileId, mediaId, season, episode)
+        db.watchProgressDao().deleteByKey(exactKey)
+        // Clean legacy movie-only key if matching a movie or legacy entry
+        if (season == null || episode == null) {
+            db.watchProgressDao().deleteByKey("$profileId:$mediaId")
+        }
+        NoirLogger.i(NoirLogger.TAG_HISTORY, "Removed Continue Watching key=$exactKey")
         val uid = auth.currentUser?.uid
         if (uid != null) {
-            runCatching { cloudSync.deleteLibraryItem(uid, profileId, "continueWatching", mediaId) }
+            val docKey = HistoryKeyBuilder.progressItemId(mediaId, season, episode)
+            runCatching { cloudSync.deleteLibraryItem(uid, profileId, "continueWatching", docKey) }
         }
+    }
+
+    suspend fun markWatchProgressCompleted(profileId: String, progress: WatchProgress) {
+        val updated = progress.copy(
+            positionMs = progress.durationMs.coerceAtLeast(progress.positionMs),
+            percentage = 100.0,
+            completed = true,
+            lastWatchedEpochMs = System.currentTimeMillis()
+        )
+        db.watchProgressDao().upsert(updated.toEntity(profileId))
+        NoirLogger.i(NoirLogger.TAG_HISTORY, "Marked watched key=${updated.uniqueKey}")
+    }
+
+    suspend fun clearAllContinueWatching(profileId: String): List<WatchProgress> {
+        val previous = db.watchProgressDao().getAll(profileId).map { it.toModel() }
+        historyClearEpoch.incrementAndGet()
+        lastHistoryClearEpochMs = System.currentTimeMillis()
+        db.watchProgressDao().clearForProfile(profileId)
+        NoirLogger.i(NoirLogger.TAG_HISTORY, "Cleared all Continue Watching (${previous.size} entries) epoch=${historyClearEpoch.get()}")
+        return previous
+    }
+
+    suspend fun restoreContinueWatchingBatch(profileId: String, items: List<WatchProgress>) {
+        if (items.isEmpty()) return
+        db.watchProgressDao().upsertAll(items.map { it.toEntity(profileId) })
+        NoirLogger.i(NoirLogger.TAG_HISTORY, "Restored ${items.size} Continue Watching entries via Undo")
     }
 
     suspend fun addSearchQuery(profileId: String, query: String) {
@@ -281,10 +356,25 @@ class NoirRepository(
         db.searchHistoryDao().clearForProfile(profileId)
     }
 
-    suspend fun saveAudioSyncConfig(profileId: String, config: AudioSyncConfig) {
+    suspend fun saveAudioSyncConfig(
+        profileId: String,
+        config: AudioSyncConfig,
+        season: Int? = null,
+        episode: Int? = null,
+        videoSourceId: String? = null,
+        audioSourceId: String? = null
+    ) {
+        val key = HistoryKeyBuilder.audioSyncCompositeKey(
+            profileId = profileId,
+            mediaId = config.mediaId,
+            season = season,
+            episode = episode,
+            videoSourceId = videoSourceId,
+            audioSourceId = audioSourceId
+        )
         db.audioSyncDao().upsert(
             AudioSyncConfigEntity(
-                compositeKey = "$profileId:${config.mediaId}",
+                compositeKey = key,
                 profileId = profileId,
                 mediaId = config.mediaId,
                 audioOffsetMs = config.audioOffsetMs,
@@ -294,6 +384,7 @@ class NoirRepository(
                 updatedAtEpochMs = System.currentTimeMillis()
             )
         )
+        NoirLogger.d(NoirLogger.TAG_AUDIO_SYNC, "Persisted sync key=$key offset=${config.audioOffsetMs}ms")
         val uid = auth.currentUser?.uid
         val settings = prefs.settingsFlow.first()
         if (uid != null && settings.cloudSyncEnabled && settings.syncAudioMappings) {
@@ -301,8 +392,26 @@ class NoirRepository(
         }
     }
 
-    suspend fun getAudioSyncConfig(profileId: String, mediaId: String): AudioSyncConfig? {
-        val entity = db.audioSyncDao().getConfig("$profileId:$mediaId") ?: return null
+    suspend fun getAudioSyncConfig(
+        profileId: String,
+        mediaId: String,
+        season: Int? = null,
+        episode: Int? = null,
+        videoSourceId: String? = null,
+        audioSourceId: String? = null
+    ): AudioSyncConfig? {
+        val exactKey = HistoryKeyBuilder.audioSyncCompositeKey(
+            profileId = profileId,
+            mediaId = mediaId,
+            season = season,
+            episode = episode,
+            videoSourceId = videoSourceId,
+            audioSourceId = audioSourceId
+        )
+        val entity = db.audioSyncDao().getConfig(exactKey)
+            ?: db.audioSyncDao().getConfig(HistoryKeyBuilder.progressCompositeKey(profileId, mediaId, season, episode))
+            ?: db.audioSyncDao().getConfig("$profileId:$mediaId")
+            ?: return null
         val anchors = runCatching {
             json.decodeFromString<List<SyncAnchorPoint>>(entity.anchorsJson)
         }.getOrDefault(emptyList())
@@ -662,7 +771,7 @@ class NoirRepository(
     )
 
     private fun WatchProgress.toEntity(profileId: String): WatchProgressEntity = WatchProgressEntity(
-        compositeKey = "$profileId:$mediaId",
+        compositeKey = HistoryKeyBuilder.progressCompositeKey(profileId, mediaId, season, episode),
         profileId = profileId,
         mediaId = mediaId,
         title = title,

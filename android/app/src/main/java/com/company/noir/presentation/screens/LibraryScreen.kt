@@ -178,7 +178,7 @@ fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(history, key = { it.mediaId }) { prog ->
+                        items(history, key = { it.uniqueKey }) { prog ->
                             val frac = (prog.percentage / 100.0).toFloat().coerceIn(0f, 1f)
                             Row(
                                 modifier = Modifier
@@ -253,7 +253,7 @@ fun LibraryScreen(
                                         )
                                     }
                                 }
-                                IconButton(onClick = { viewModel.removeFromContinueWatching(prog.mediaId) }) {
+                                IconButton(onClick = { viewModel.removeFromContinueWatching(prog.mediaId, prog.season, prog.episode) }) {
                                     Icon(
                                         Icons.Default.Delete,
                                         contentDescription = "Remove",

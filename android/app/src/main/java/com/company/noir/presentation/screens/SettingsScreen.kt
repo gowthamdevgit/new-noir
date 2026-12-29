@@ -34,8 +34,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.company.noir.data.model.ACCENT_PRESETS
+import com.company.noir.data.model.AspectRatioMode
 import com.company.noir.presentation.components.BadgeTone
 import com.company.noir.presentation.components.MediaBadge
+import com.company.noir.presentation.components.NoirFilterChip
 import com.company.noir.presentation.components.NoirSwitchRow
 import com.company.noir.presentation.components.NoirTopAppBar
 import com.company.noir.presentation.theme.NoirColors
@@ -187,6 +189,111 @@ fun SettingsScreen(
                     subtitle = "Prefer smaller 720p streams on cellular",
                     checked = settings.dataSaverMode,
                     onCheckedChange = { v -> viewModel.updateSettings { it.copy(dataSaverMode = v) } }
+                )
+            }
+
+            // Completion Threshold & Default Aspect Ratio
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(NoirColors.SurfaceSecondary)
+                    .border(0.75.dp, NoirColors.Border, RoundedCornerShape(18.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Continue Watching Completion Threshold", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Titles watched past this percentage are automatically marked completed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NoirColors.TextTertiary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(85, 90, 95, 98).forEach { pct ->
+                        NoirFilterChip(
+                            label = "$pct%",
+                            selected = settings.completionThresholdPercent == pct,
+                            onClick = { viewModel.updateSettings { it.copy(completionThresholdPercent = pct) } }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text("Default Aspect Ratio", style = MaterialTheme.typography.titleMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        AspectRatioMode.FIT,
+                        AspectRatioMode.FILL,
+                        AspectRatioMode.ZOOM,
+                        AspectRatioMode.STRETCH,
+                        AspectRatioMode.ORIGINAL,
+                        AspectRatioMode.RATIO_16_9,
+                        AspectRatioMode.RATIO_4_3
+                    ).forEach { mode ->
+                        NoirFilterChip(
+                            label = mode.label,
+                            selected = settings.defaultAspectRatio == mode,
+                            onClick = { viewModel.updateSettings { it.copy(defaultAspectRatio = mode) } }
+                        )
+                    }
+                }
+            }
+
+            // Player Gestures
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(NoirColors.SurfaceSecondary)
+                    .border(0.75.dp, NoirColors.Border, RoundedCornerShape(18.dp))
+            ) {
+                Text(
+                    text = "PLAYER GESTURES",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NoirColors.TextTertiary,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp)
+                )
+                NoirSwitchRow(
+                    title = "Left Swipe Brightness",
+                    subtitle = "Swipe up/down on left side to adjust screen brightness",
+                    checked = settings.gestures.brightnessSwipe,
+                    onCheckedChange = { v -> viewModel.updateSettings { it.copy(gestures = it.gestures.copy(brightnessSwipe = v)) } }
+                )
+                HorizontalDivider(color = NoirColors.BorderSubtle, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                NoirSwitchRow(
+                    title = "Right Swipe Volume",
+                    subtitle = "Swipe up/down on right side to adjust media volume",
+                    checked = settings.gestures.volumeSwipe,
+                    onCheckedChange = { v -> viewModel.updateSettings { it.copy(gestures = it.gestures.copy(volumeSwipe = v)) } }
+                )
+                HorizontalDivider(color = NoirColors.BorderSubtle, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                NoirSwitchRow(
+                    title = "Double-tap Seek (±10s)",
+                    checked = settings.gestures.doubleTapSeek,
+                    onCheckedChange = { v -> viewModel.updateSettings { it.copy(gestures = it.gestures.copy(doubleTapSeek = v)) } }
+                )
+                HorizontalDivider(color = NoirColors.BorderSubtle, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                NoirSwitchRow(
+                    title = "Horizontal Swipe Seek",
+                    checked = settings.gestures.horizontalSeek,
+                    onCheckedChange = { v -> viewModel.updateSettings { it.copy(gestures = it.gestures.copy(horizontalSeek = v)) } }
+                )
+                HorizontalDivider(color = NoirColors.BorderSubtle, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                NoirSwitchRow(
+                    title = "Long-press 2x Speed",
+                    checked = settings.gestures.longPressSpeed,
+                    onCheckedChange = { v -> viewModel.updateSettings { it.copy(gestures = it.gestures.copy(longPressSpeed = v)) } }
+                )
+                HorizontalDivider(color = NoirColors.BorderSubtle, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                NoirSwitchRow(
+                    title = "Pinch to Zoom",
+                    checked = settings.gestures.pinchZoom,
+                    onCheckedChange = { v -> viewModel.updateSettings { it.copy(gestures = it.gestures.copy(pinchZoom = v)) } }
                 )
             }
 

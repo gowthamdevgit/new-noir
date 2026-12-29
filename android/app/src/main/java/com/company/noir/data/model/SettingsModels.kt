@@ -14,9 +14,11 @@ enum class AspectRatioMode(val label: String) {
     FIT("Fit"),
     FILL("Fill"),
     ZOOM("Zoom"),
+    STRETCH("Stretch"),
+    ORIGINAL("Original"),
     RATIO_16_9("16:9"),
-    RATIO_21_9("21:9"),
-    ORIGINAL("Original")
+    RATIO_4_3("4:3"),
+    RATIO_21_9("21:9")
 }
 
 @Serializable
@@ -120,6 +122,8 @@ data class AppSettings(
     val showExternalTorrents: Boolean = true,
     val externalPlayerPackage: String? = null,
     val defaultAspectRatio: AspectRatioMode = AspectRatioMode.FIT,
+    val completionThresholdPercent: Int = 95,
+    val gestures: GestureSettings = GestureSettings(),
     val subtitleStyle: SubtitleStyle = SubtitleStyle(),
     val videoEnhancement: VideoEnhancementSettings = VideoEnhancementSettings(),
     val cloudSyncEnabled: Boolean = true,
@@ -136,6 +140,16 @@ data class AppSettings(
     val mdblistApiKey: String = "",
     val openSubtitlesApiKey: String = "",
     val homeSections: List<HomeSectionConfig> = defaultHomeSections()
+)
+
+@Serializable
+data class GestureSettings(
+    val brightnessSwipe: Boolean = true,
+    val volumeSwipe: Boolean = true,
+    val doubleTapSeek: Boolean = true,
+    val horizontalSeek: Boolean = true,
+    val longPressSpeed: Boolean = true,
+    val pinchZoom: Boolean = true
 )
 
 fun defaultHomeSections(): List<HomeSectionConfig> = listOf(
@@ -169,6 +183,7 @@ data class WatchProgress(
     val type: MediaType,
     val posterUrl: String? = null,
     val backdropUrl: String? = null,
+    val episodeId: String? = null,
     val season: Int? = null,
     val episode: Int? = null,
     val episodeTitle: String? = null,
@@ -179,7 +194,17 @@ data class WatchProgress(
     val lastWatchedEpochMs: Long = 0L,
     val updatedByDeviceId: String = "",
     val preferredAudioOffsetMs: Long = 0L
-)
+) {
+    val uniqueKey: String
+        get() = if (season != null && episode != null && season > 0 && episode > 0) {
+            "$mediaId:s${season}e${episode}"
+        } else {
+            mediaId
+        }
+
+    val remainingMs: Long
+        get() = (durationMs - positionMs).coerceAtLeast(0L)
+}
 
 @Serializable
 enum class DownloadState {

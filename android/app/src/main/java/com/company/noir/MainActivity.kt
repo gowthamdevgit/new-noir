@@ -17,9 +17,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -35,6 +42,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.company.noir.core.TimeFormatters
 import com.company.noir.data.model.StreamSource
 import com.company.noir.presentation.components.FloatingBottomNavBar
 import com.company.noir.presentation.components.StreamSelectionSheet
@@ -53,6 +61,7 @@ import com.company.noir.presentation.screens.PlayerScreen
 import com.company.noir.presentation.screens.ProfileScreen
 import com.company.noir.presentation.screens.ProfileSelectionScreen
 import com.company.noir.presentation.screens.SettingsScreen
+import com.company.noir.presentation.theme.LocalNoirAccent
 import com.company.noir.presentation.theme.NoirColors
 import com.company.noir.presentation.theme.NoirTheme
 import com.company.noir.presentation.viewmodel.MainViewModel
@@ -79,6 +88,8 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: NoirRoutes.HOME
     val streamSheetState by viewModel.streamSheet.collectAsState()
+    val resumePrompt by viewModel.resumePrompt.collectAsState()
+    val undoBanner by viewModel.undoBanner.collectAsState()
     val toastMessage by viewModel.toastMessage.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingExternalAudio by remember { mutableStateOf<StreamSource?>(null) }
@@ -87,6 +98,20 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
         val msg = toastMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.clearMessage()
+    }
+
+    LaunchedEffect(undoBanner?.token) {
+        val banner = undoBanner ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = banner.message,
+            actionLabel = banner.actionLabel,
+            duration = SnackbarDuration.Long
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            viewModel.undoClearContinueWatching()
+        } else {
+            viewModel.dismissUndoBanner()
+        }
     }
 
     Box(
@@ -272,12 +297,15 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                     externalAudioStream = pendingExternalAudio,
                     episodeId = streamSheetState.episodeId,
                     season = streamSheetState.season,
-                    episode = streamSheetState.episode
+                    episode = streamSheetState.episode,
+                    startFromBeginning = streamSheetState.startFromBeginning,
+                    onReadyToNavigate = {
+                        if (currentRoute != NoirRoutes.PLAYER) {
+                            navController.navigate(NoirRoutes.PLAYER)
+                        }
+                    }
                 )
                 pendingExternalAudio = null
-                if (currentRoute != NoirRoutes.PLAYER) {
-                    navController.navigate(NoirRoutes.PLAYER)
-                }
             },
             onUseAsExternalAudio = { audioStream ->
                 pendingExternalAudio = audioStream
@@ -289,5 +317,39 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                 navController.navigate(NoirRoutes.EXTENSIONS)
             }
         )
+
+        resumePrompt?.let { prompt ->
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissResumePrompt() },
+                containerColor = NoirColors.SurfaceSecondary,
+                titleContentColor = Color.White,
+                textContentColor = NoirColors.TextSecondary,
+                title = { Text("Continue watching?") },
+                text = {
+                    val label = if (prompt.season != null && prompt.episode != null) {
+                        "${prompt.media.title} (S${prompt.season} E${prompt.episode})"
+                    } else {
+                        prompt.media.title
+                    }
+                    Text("You previously watched $label up to ${TimeFormatters.formatDurationMs(prompt.savedPositionMs)}.")
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.confirmResumePrompt(resumeFromSaved = false) }) {
+                        Text("Start from Beginning", color = Color.White)
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { viewModel.confirmResumePrompt(resumeFromSaved = true) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = LocalNoirAccent.current,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("Resume from ${TimeFormatters.formatDurationMs(prompt.savedPositionMs)}")
+                    }
+                }
+            )
+        }
     }
 }

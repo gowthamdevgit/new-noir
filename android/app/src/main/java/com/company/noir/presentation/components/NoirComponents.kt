@@ -11,9 +11,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +52,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
@@ -58,6 +61,10 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,8 +76,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,7 +87,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -493,14 +504,15 @@ fun NoirSectionHeader(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     actionText: String? = null,
-    onActionClick: (() -> Unit)? = null
+    onActionClick: (() -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Bottom
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Column(
             modifier = Modifier
@@ -524,29 +536,35 @@ fun NoirSectionHeader(
                 )
             }
         }
-        if (actionText != null && onActionClick != null) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onActionClick)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = actionText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = NoirColors.TextSecondary,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Icon(
-                    imageVector = Icons.Default.ChevronRight,
-                    contentDescription = null,
-                    tint = NoirColors.TextSecondary,
-                    modifier = Modifier.size(14.dp)
-                )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            if (actionText != null && onActionClick != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onActionClick)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = actionText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = NoirColors.TextSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = NoirColors.TextSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
+            trailingContent?.invoke()
         }
     }
 }
@@ -729,21 +747,45 @@ fun NoirPosterCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ContinueWatchingCard(
     progress: WatchProgress,
     onResume: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onStartFromBeginning: (() -> Unit)? = null,
+    onViewDetails: (() -> Unit)? = null,
+    onMarkAsWatched: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null
 ) {
     val accent = LocalNoirAccent.current
+    val haptic = LocalHapticFeedback.current
     val frac = (progress.percentage / 100.0).toFloat().coerceIn(0f, 1f)
+    var menuExpanded by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier
-            .width(232.dp)
+            .width(236.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(NoirColors.Card)
-            .border(0.75.dp, NoirColors.Border, RoundedCornerShape(14.dp))
-            .clickable(onClick = onResume)
+            .border(
+                width = if (selected) 1.5.dp else 0.75.dp,
+                color = if (selected) accent else NoirColors.Border,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .combinedClickable(
+                onClick = {
+                    if (selectionMode) onToggleSelect?.invoke() else onResume()
+                },
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (selectionMode) onToggleSelect?.invoke() else onLongPress?.invoke()
+                }
+            )
     ) {
         Box(
             modifier = Modifier
@@ -761,7 +803,7 @@ fun ContinueWatchingCard(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))
+                        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent, Color.Black.copy(alpha = 0.7f)))
                     )
             )
             Box(
@@ -779,6 +821,76 @@ fun ContinueWatchingCard(
                     modifier = Modifier.size(22.dp)
                 )
             }
+
+            if (selectionMode) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = { onToggleSelect?.invoke() },
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = accent,
+                        uncheckedColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                ) {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.65f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Options",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        modifier = Modifier.background(NoirColors.Elevated)
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Resume Playback", color = Color.White) },
+                            onClick = { menuExpanded = false; onResume() }
+                        )
+                        if (onStartFromBeginning != null) {
+                            DropdownMenuItem(
+                                text = { Text("Start from Beginning", color = Color.White) },
+                                onClick = { menuExpanded = false; onStartFromBeginning() }
+                            )
+                        }
+                        if (onViewDetails != null) {
+                            DropdownMenuItem(
+                                text = { Text("View Details", color = Color.White) },
+                                onClick = { menuExpanded = false; onViewDetails() }
+                            )
+                        }
+                        if (onMarkAsWatched != null) {
+                            DropdownMenuItem(
+                                text = { Text("Mark as Watched", color = Color.White) },
+                                onClick = { menuExpanded = false; onMarkAsWatched() }
+                            )
+                        }
+                        if (onRemove != null) {
+                            DropdownMenuItem(
+                                text = { Text("Remove from Continue Watching", color = Color(0xFFF87171)) },
+                                onClick = { menuExpanded = false; onRemove() }
+                            )
+                        }
+                    }
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
