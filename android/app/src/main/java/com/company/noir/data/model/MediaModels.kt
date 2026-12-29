@@ -84,6 +84,12 @@ data class MediaItem(
     val tmdbId: Int? = null,
     val anilistId: Int? = null,
     val malId: Int? = null,
+    val kitsuId: Int? = null,
+    val tvdbId: Int? = null,
+    val alternativeTitles: List<String> = emptyList(),
+    val animeFormat: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
     val totalSeasons: Int? = null,
     val totalEpisodes: Int? = null,
     val status: String? = null,
@@ -94,6 +100,17 @@ data class MediaItem(
 ) {
     val primaryRating: Double?
         get() = ratings.imdb ?: ratings.tmdb ?: ratings.anilist?.let { it / 10.0 }
+}
+
+@Serializable
+enum class StreamEntryCategory {
+    PLAYABLE_MEDIA,
+    TORRENT_SOURCE,
+    EXTERNAL_LINK,
+    PROVIDER_ANNOUNCEMENT,
+    AUTH_REQUIRED,
+    CONFIGURATION_ERROR,
+    PROMOTIONAL_CONTENT
 }
 
 @Serializable
@@ -136,7 +153,9 @@ data class StreamSource(
     val url: String? = null,
     val infoHash: String? = null,
     val fileIdx: Int? = null,
+    val fileName: String? = null,
     val format: StreamFormat = StreamFormat.UNKNOWN,
+    val entryCategory: StreamEntryCategory = StreamEntryCategory.PLAYABLE_MEDIA,
     val resolution: String? = null,
     val resolutionHeight: Int = 0,
     val codec: String? = null,
@@ -155,26 +174,36 @@ data class StreamSource(
     val isExternalOnly: Boolean = false,
     val isTorrent: Boolean = false,
     val isLive: Boolean = false,
+    val isBestMatch: Boolean = false,
     val headers: Map<String, String> = emptyMap(),
     val subtitles: List<SubtitleTrackInfo> = emptyList(),
     val smartScore: Double = 0.0,
     val scoreReasons: List<String> = emptyList(),
+    val validationReasons: List<String> = emptyList(),
     val healthStatus: String? = null,
     val latencyMs: Long? = null
-)
+) {
+    val isPlayableOrTorrent: Boolean
+        get() = entryCategory == StreamEntryCategory.PLAYABLE_MEDIA ||
+            entryCategory == StreamEntryCategory.TORRENT_SOURCE
+}
 
 fun buildStreamBadges(stream: StreamSource): List<String> = buildList {
+    if (!stream.isPlayableOrTorrent) return@buildList
     when {
-        stream.resolutionHeight >= 2160 || stream.resolution?.contains("4K", ignoreCase = true) == true -> add("4K")
+        stream.resolutionHeight >= 2160 -> add("4K")
+        stream.resolutionHeight >= 1440 -> add("1440p")
         stream.resolutionHeight >= 1080 -> add("1080p")
         stream.resolutionHeight >= 720 -> add("720p")
         stream.resolutionHeight >= 480 -> add("480p")
+        stream.resolutionHeight >= 360 -> add("360p")
         !stream.resolution.isNullOrBlank() -> add(stream.resolution)
     }
     if (!stream.hdrTag.isNullOrBlank()) add(stream.hdrTag)
     if (stream.hasTamilAudio) add("Tamil")
     if (stream.isCached) add("Cached")
     if (!stream.audioCodec.isNullOrBlank()) add(stream.audioCodec)
+    if (!stream.codec.isNullOrBlank()) add(stream.codec)
     if (!stream.sizeLabel.isNullOrBlank()) add(stream.sizeLabel)
     if (stream.format == StreamFormat.HLS) add("HLS")
     if (stream.format == StreamFormat.DASH) add("DASH")

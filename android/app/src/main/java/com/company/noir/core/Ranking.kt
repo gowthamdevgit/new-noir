@@ -6,57 +6,86 @@ import java.util.Locale
 
 object Ranking {
 
+    private val RES_2160 = Regex("""\b(2160p|4k|uhd)\b""", RegexOption.IGNORE_CASE)
+    private val RES_1440 = Regex("""\b(1440p|2k|qhd)\b""", RegexOption.IGNORE_CASE)
+    private val RES_1080 = Regex("""\b(1080p|1080i|fhd)\b""", RegexOption.IGNORE_CASE)
+    private val RES_720 = Regex("""\b(720p|hdrip|hd-rip|web-dl|webrip)\b""", RegexOption.IGNORE_CASE)
+    private val RES_720_TOKEN = Regex("""(?:^|[\s\[\(\-_.|/])hd(?:$|[\s\]\)\-_.|/])""", RegexOption.IGNORE_CASE)
+    private val RES_480 = Regex("""\b(480p|dvdrip)\b""", RegexOption.IGNORE_CASE)
+    private val RES_480_TOKEN = Regex("""(?:^|[\s\[\(\-_.|/])sd(?:$|[\s\]\)\-_.|/])""", RegexOption.IGNORE_CASE)
+    private val RES_360 = Regex("""\b360p\b""", RegexOption.IGNORE_CASE)
+
+    private val HDR_DV = Regex("""\b(dolby[\s._-]?vision|dv|dovi)\b""", RegexOption.IGNORE_CASE)
+    private val HDR_10_PLUS = Regex("""\bhdr10\+""", RegexOption.IGNORE_CASE)
+    private val HDR_10 = Regex("""\b(hdr10|hdr)\b""", RegexOption.IGNORE_CASE)
+
+    private val CODEC_AV1 = Regex("""\bav1\b""", RegexOption.IGNORE_CASE)
+    private val CODEC_HEVC = Regex("""\b(hevc|x265|h\.?265)\b""", RegexOption.IGNORE_CASE)
+    private val CODEC_AVC = Regex("""\b(x264|h\.?264|avc)\b""", RegexOption.IGNORE_CASE)
+
+    private val AUDIO_ATMOS = Regex("""\batmos\b""", RegexOption.IGNORE_CASE)
+    private val AUDIO_TRUEHD = Regex("""\btruehd\b""", RegexOption.IGNORE_CASE)
+    private val AUDIO_DTS = Regex("""\b(dts-hd|dts)\b""", RegexOption.IGNORE_CASE)
+    private val AUDIO_DDP = Regex("""\b(ddp|eac3|e-ac-3|dd\+)\b""", RegexOption.IGNORE_CASE)
+    private val AUDIO_DD = Regex("""\b(ac3|dd5\.?1|dd2\.?0)\b""", RegexOption.IGNORE_CASE)
+    private val AUDIO_AAC = Regex("""\baac\b""", RegexOption.IGNORE_CASE)
+    private val AUDIO_OPUS = Regex("""\bopus\b""", RegexOption.IGNORE_CASE)
+
     fun parseResolutionHeight(text: String): Int {
-        val lower = text.lowercase(Locale.US)
+        if (text.isBlank()) return 0
         return when {
-            lower.contains("2160p") || lower.contains("4k") || lower.contains("uhd") -> 2160
-            lower.contains("1440p") || lower.contains("2k") -> 1440
-            lower.contains("1080p") || lower.contains("fhd") -> 1080
-            lower.contains("720p") || lower.contains("hd") -> 720
-            lower.contains("480p") || lower.contains("sd") -> 480
-            lower.contains("360p") -> 360
+            RES_2160.containsMatchIn(text) -> 2160
+            RES_1440.containsMatchIn(text) -> 1440
+            RES_1080.containsMatchIn(text) -> 1080
+            RES_720.containsMatchIn(text) -> 720
+            RES_480.containsMatchIn(text) -> 480
+            RES_360.containsMatchIn(text) -> 360
+            // Explicit isolated HD/SD tokens only (never matches "discord", "hdhub", etc.)
+            RES_720_TOKEN.containsMatchIn(text) -> 720
+            RES_480_TOKEN.containsMatchIn(text) -> 480
             else -> 0
         }
     }
 
     fun parseHdrTag(text: String): String? {
-        val lower = text.lowercase(Locale.US)
+        if (text.isBlank()) return null
         return when {
-            lower.contains("dolby vision") || Regex("""\bdv\b""").containsMatchIn(lower) -> "Dolby Vision"
-            lower.contains("hdr10+") -> "HDR10+"
-            lower.contains("hdr10") || Regex("""\bhdr\b""").containsMatchIn(lower) -> "HDR"
+            HDR_DV.containsMatchIn(text) -> "Dolby Vision"
+            HDR_10_PLUS.containsMatchIn(text) -> "HDR10+"
+            HDR_10.containsMatchIn(text) -> "HDR"
             else -> null
         }
     }
 
     fun parseCodec(text: String): String? {
-        val lower = text.lowercase(Locale.US)
+        if (text.isBlank()) return null
         return when {
-            lower.contains("av1") -> "AV1"
-            lower.contains("hevc") || lower.contains("x265") || lower.contains("h265") || lower.contains("h.265") -> "HEVC"
-            lower.contains("x264") || lower.contains("h264") || lower.contains("h.264") || lower.contains("avc") -> "H.264"
+            CODEC_AV1.containsMatchIn(text) -> "AV1"
+            CODEC_HEVC.containsMatchIn(text) -> "HEVC"
+            CODEC_AVC.containsMatchIn(text) -> "H.264"
             else -> null
         }
     }
 
     fun parseAudioCodec(text: String): String? {
-        val lower = text.lowercase(Locale.US)
+        if (text.isBlank()) return null
         return when {
-            lower.contains("atmos") -> "Atmos"
-            lower.contains("truehd") -> "TrueHD"
-            lower.contains("dts-hd") || lower.contains("dts") -> "DTS"
-            lower.contains("ddp") || lower.contains("eac3") || lower.contains("e-ac-3") -> "DD+"
-            lower.contains("ac3") || lower.contains("dd5") -> "DD"
-            lower.contains("aac") -> "AAC"
-            lower.contains("opus") -> "Opus"
+            AUDIO_ATMOS.containsMatchIn(text) -> "Atmos"
+            AUDIO_TRUEHD.containsMatchIn(text) -> "TrueHD"
+            AUDIO_DTS.containsMatchIn(text) -> "DTS"
+            AUDIO_DDP.containsMatchIn(text) -> "DD+"
+            AUDIO_DD.containsMatchIn(text) -> "DD"
+            AUDIO_AAC.containsMatchIn(text) -> "AAC"
+            AUDIO_OPUS.containsMatchIn(text) -> "Opus"
             else -> null
         }
     }
 
     fun parseSizeBytes(text: String): Long? {
-        val match = Regex("""(\d+(?:\.\d+)?)\s*(GB|GiB|MB|MiB)""", RegexOption.IGNORE_CASE).find(text)
+        val match = Regex("""\b(\d+(?:\.\d+)?)\s*(GB|GiB|MB|MiB)\b""", RegexOption.IGNORE_CASE).find(text)
             ?: return null
         val value = match.groupValues[1].toDoubleOrNull() ?: return null
+        if (value <= 0.0 || value > 500.0) return null
         val unit = match.groupValues[2].lowercase(Locale.US)
         return if (unit.startsWith("g")) {
             (value * 1024 * 1024 * 1024).toLong()
@@ -66,8 +95,8 @@ object Ranking {
     }
 
     fun parseSeeders(text: String): Int? {
-        val match = Regex("""(?:👤|seed(?:ers)?[:\s]*)(\d+)""", RegexOption.IGNORE_CASE).find(text)
-        return match?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val match = Regex("""(?:👤\s*|seed(?:ers)?\s*[:=]\s*)(\d+)""", RegexOption.IGNORE_CASE).find(text)
+        return match?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it >= 0 }
     }
 
     fun rankMediaByQuery(items: List<MediaItem>, query: String): List<MediaItem> {

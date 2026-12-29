@@ -1,0 +1,11 @@
+{
+  "name": "noir-android-workspace",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Android-only workspace placeholder so the container's package manager succeeds while keeping only the android/ project.",
+  "scripts": {
+    "dev": "node -e \"const http=require('http');const port=process.env.PORT||3000;http.createServer((_,res)=>{res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end('<!doctype html><html><body style=\\\"background:#000;color:#fff;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0;text-align:center\\\"><div><h1 style=\\\"letter-spacing:.2em;margin:0 0 8px\\\">NOIR</h1><p style=\\\"color:#a1a1aa;margin:0\\\">Web app removed. Open the <code>android/</code> folder in Android Studio to build and run the native app.</p></div></body></html>');}).listen(port,'0.0.0.0',()=>console.log('Listening on '+port));\"",
+    "build": "node -e \"console.log('Android-only workspace: open android/ in Android Studio to build.')\"",
+    "lint": "node -e \"console.log('No web sources to lint.')\""
+  }
+}

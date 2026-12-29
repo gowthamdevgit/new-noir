@@ -1,10 +1,12 @@
 package com.company.noir.data.remote
 
+import com.company.noir.core.AnimeIdResolver
 import com.company.noir.core.ExtensionClassifier
 import com.company.noir.core.LiveTvParsers
+import com.company.noir.core.ParsedProviderResponse
 import com.company.noir.core.Ranking
+import com.company.noir.core.StreamResponseValidator
 import com.company.noir.core.TamilLanguageDetector
-import com.company.noir.core.TimeFormatters
 import com.company.noir.core.UrlValidator
 import com.company.noir.data.model.CastMember
 import com.company.noir.data.model.ContentOrigin
@@ -232,21 +234,28 @@ class ApiClients(
         return parseStremioMeta(meta, extension)
     }
 
+    suspend fun fetchStremioStreamsDetailed(
+        extension: ExtensionItem,
+        type: String,
+        mediaId: String
+    ): Pair<ParsedProviderResponse, Int> {
+        val base = baseUrlFromManifest(extension.manifestUrl)
+        val url = "$base/stream/$type/${encode(mediaId)}.json"
+        val response = http.getResponse(url)
+        val parsed = StreamResponseValidator.parseHttpStreamResponse(
+            body = response.body,
+            contentType = response.contentType,
+            httpStatus = response.statusCode,
+            extension = extension
+        )
+        return parsed to response.statusCode
+    }
+
     suspend fun fetchStremioStreams(
         extension: ExtensionItem,
         type: String,
         mediaId: String
-    ): List<StreamSource> {
-        val base = baseUrlFromManifest(extension.manifestUrl)
-        val url = "$base/stream/$type/${encode(mediaId)}.json"
-        val body = http.getString(url)
-        val root = json.parseToJsonElement(body).jsonObject
-        val arr = root["streams"]?.jsonArray ?: return emptyList()
-        return arr.mapIndexedNotNull { idx, elem ->
-            val s = elem as? JsonObject ?: return@mapIndexedNotNull null
-            parseStremioStream(s, extension, idx)
-        }
-    }
+    ): List<StreamSource> = fetchStremioStreamsDetailed(extension, type, mediaId).first.streams
 
     suspend fun fetchStremioSubtitles(
         extension: ExtensionItem,
@@ -273,7 +282,7 @@ class ApiClients(
 
     suspend fun fetchAniListTrending(limit: Int = 20): List<MediaItem> {
         val query = """
-            {"query":"query(${"$"}perPage:Int){Page(page:1,perPage:${"$"}perPage){media(type:ANIME,sort:TRENDING_DESC){id idMal title{english romaji native} description coverImage{large extraLarge} bannerImage averageScore episodes seasonYear genres format status}}}","variables":{"perPage":$limit}}
+            {"query":"query(${"$"}perPage:Int){Page(page:1,perPage:${"$"}perPage){media(type:ANIME,sort:TRENDING_DESC){id idMal title{english romaji native} synonyms description coverImage{large extraLarge} bannerImage averageScore episodes nextAiringEpisode{episode} seasonYear genres format status}}}","variables":{"perPage":$limit}}
         """.trimIndent()
         val body = http.postJson("https://graphql.anilist.co", query)
         val arr = json.parseToJsonElement(body).jsonObject["data"]?.jsonObject
@@ -287,7 +296,7 @@ class ApiClients(
     suspend fun searchAniList(queryText: String, limit: Int = 20): List<MediaItem> {
         val escaped = queryText.replace("\\", "\\\\").replace("\"", "\\\"")
         val query = """
-            {"query":"query(${"$"}search:String,${"$"}perPage:Int){Page(page:1,perPage:${"$"}perPage){media(type:ANIME,search:${"$"}search,sort:POPULARITY_DESC){id idMal title{english romaji native} description coverImage{large extraLarge} bannerImage averageScore episodes seasonYear genres format status}}}","variables":{"search":"$escaped","perPage":$limit}}
+            {"query":"query(${"$"}search:String,${"$"}perPage:Int){Page(page:1,perPage:${"$"}perPage){media(type:ANIME,search:${"$"}search,sort:POPULARITY_DESC){id idMal title{english romaji native} synonyms description coverImage{large extraLarge} bannerImage averageScore episodes nextAiringEpisode{episode} seasonYear genres format status}}}","variables":{"search":"$escaped","perPage":$limit}}
         """.trimIndent()
         val body = http.postJson("https://graphql.anilist.co", query)
         val arr = json.parseToJsonElement(body).jsonObject["data"]?.jsonObject
@@ -296,6 +305,29 @@ class ApiClients(
             val o = elem as? JsonObject ?: return@mapNotNull null
             parseAniListItem(o)
         }
+    }
+
+    suspend fun fetchAniListDetails(anilistId: Int): MediaItem? {
+        val query = """
+            {"query":"query(${"$"}id:Int){Media(id:${"$"}id,type:ANIME){id idMal title{english romaji native} synonyms description coverImage{large extraLarge} bannerImage averageScore episodes nextAiringEpisode{episode} seasonYear genres format status duration}}","variables":{"id":$anilistId}}
+        """.trimIndent()
+        val body = http.postJson("https://graphql.anilist.co", query)
+        val obj = json.parseToJsonElement(body).jsonObject["data"]?.jsonObject
+            ?.get("Media") as? JsonObject ?: return null
+        return parseAniListItem(obj)
+    }
+
+    suspend fun resolveKitsuIdForAniList(anilistId: Int): Int? {
+        val url = "https://kitsu.io/api/edge/mappings?filter[externalSite]=anilist/anime&filter[externalId]=$anilistId&include=item"
+        val res = http.getResponse(url, headers = mapOf("Accept" to "application/vnd.api+json"))
+        if (res.statusCode !in 200..299 || res.body.isBlank()) return null
+        val root = runCatching { json.parseToJsonElement(res.body).jsonObject }.getOrNull() ?: return null
+        val data = root["data"]?.jsonArray?.firstOrNull() as? JsonObject ?: return null
+        val itemId = data["relationships"]?.jsonObject
+            ?.get("item")?.jsonObject
+            ?.get("data")?.jsonObject
+            ?.str("id")?.toIntOrNull()
+        return itemId
     }
 
     suspend fun fetchM3uPlaylist(
@@ -459,97 +491,50 @@ class ApiClients(
         )
     }
 
-    private fun parseStremioStream(obj: JsonObject, extension: ExtensionItem, index: Int): StreamSource? {
-        val url = obj.str("url")?.takeIf { it.isNotBlank() }
-        val infoHash = obj.str("infoHash")?.takeIf { it.isNotBlank() }
-        val externalUrl = obj.str("externalUrl")?.takeIf { it.isNotBlank() }
-        if (url == null && infoHash == null && externalUrl == null) return null
-
-        val rawName = obj.str("name").orEmpty()
-        val rawTitle = obj.str("title") ?: obj.str("description").orEmpty()
-        val combined = "$rawName $rawTitle"
-        val detection = TamilLanguageDetector.detect(rawName, rawTitle)
-        val height = Ranking.parseResolutionHeight(combined)
-        val sizeBytes = Ranking.parseSizeBytes(combined)
-        val seeders = Ranking.parseSeeders(combined)
-        val isTorrent = infoHash != null || UrlValidator.isMagnetOrTorrent(url)
-        val isExternalOnly = externalUrl != null && url == null && infoHash == null
-        val format = when {
-            isTorrent -> StreamFormat.MAGNET
-            url?.contains(".m3u8", ignoreCase = true) == true -> StreamFormat.HLS
-            url?.contains(".mpd", ignoreCase = true) == true -> StreamFormat.DASH
-            url?.contains(".mp4", ignoreCase = true) == true -> StreamFormat.MP4
-            url?.contains(".mkv", ignoreCase = true) == true -> StreamFormat.MKV
-            url != null -> StreamFormat.DIRECT
-            else -> StreamFormat.UNKNOWN
-        }
-        val headers = obj["behaviorHints"]?.jsonObject
-            ?.get("proxyHeaders")?.jsonObject
-            ?.get("request")?.jsonObject
-            ?.entries?.mapNotNull { (k, v) -> v.jsonPrimitive.contentOrNull?.let { k to it } }
-            ?.toMap().orEmpty()
-        val isCached = rawName.contains("⚡") || rawName.contains("[RD+]", true) ||
-            rawName.contains("[TB+]", true) || rawName.contains("[AD+]", true) ||
-            rawName.contains("[PM+]", true) || rawName.contains("cached", true)
-
-        return StreamSource(
-            id = "${extension.id}_s_${index}_${(url ?: infoHash ?: externalUrl).hashCode()}",
-            providerId = extension.id,
-            providerName = rawName.lineSequence().firstOrNull()?.takeIf { it.isNotBlank() } ?: extension.name,
-            title = rawTitle.ifBlank { rawName.ifBlank { extension.name } },
-            description = rawName,
-            url = url ?: externalUrl,
-            infoHash = infoHash,
-            fileIdx = obj["fileIdx"]?.jsonPrimitive?.intOrNull,
-            format = format,
-            resolution = when {
-                height >= 2160 -> "4K"
-                height >= 1080 -> "1080p"
-                height >= 720 -> "720p"
-                height >= 480 -> "480p"
-                else -> null
-            },
-            resolutionHeight = height,
-            codec = Ranking.parseCodec(combined),
-            hdrTag = Ranking.parseHdrTag(combined),
-            audioCodec = Ranking.parseAudioCodec(combined),
-            hasTamilAudio = detection.hasTamil,
-            tamilConfidence = detection.confidence,
-            audioState = detection.state,
-            sizeBytes = sizeBytes,
-            sizeLabel = TimeFormatters.formatBytes(sizeBytes).takeIf { it.isNotBlank() },
-            seeders = seeders,
-            isCached = isCached,
-            isDirectPlayable = url != null && !isTorrent && !isExternalOnly,
-            isExternalOnly = isExternalOnly,
-            isTorrent = isTorrent,
-            headers = headers
-        )
-    }
-
     private fun parseAniListItem(obj: JsonObject): MediaItem? {
         val id = obj["id"]?.jsonPrimitive?.intOrNull ?: return null
         val titleObj = obj["title"]?.jsonObject
-        val title = titleObj?.str("english") ?: titleObj?.str("romaji") ?: titleObj?.str("native") ?: return null
+        val english = titleObj?.str("english")?.takeIf { it.isNotBlank() }
+        val romaji = titleObj?.str("romaji")?.takeIf { it.isNotBlank() }
+        val native = titleObj?.str("native")?.takeIf { it.isNotBlank() }
+        val title = english ?: romaji ?: native ?: return null
+        val synonyms = obj["synonyms"]?.jsonArray
+            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            .orEmpty()
+        val altTitles = (listOfNotNull(english, romaji, native) + synonyms)
+            .filter { it.isNotBlank() && !it.equals(title, ignoreCase = true) }
+            .distinct()
         val cover = obj["coverImage"]?.jsonObject
         val desc = obj.str("description").orEmpty().replace(Regex("<[^>]+>"), "")
         val genres = obj["genres"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
-        return MediaItem(
+        val totalEps = obj["episodes"]?.jsonPrimitive?.intOrNull
+        val nextAiringEp = obj["nextAiringEpisode"]?.jsonObject?.get("episode")?.jsonPrimitive?.intOrNull
+        val airedCount = when {
+            nextAiringEp != null && nextAiringEp > 1 -> nextAiringEp - 1
+            else -> totalEps
+        }
+        val animeFormat = obj.str("format")
+        val baseItem = MediaItem(
             id = "anilist:$id",
             anilistId = id,
             malId = obj["idMal"]?.jsonPrimitive?.intOrNull,
             title = title,
+            alternativeTitles = altTitles,
+            animeFormat = animeFormat,
             type = MediaType.ANIME,
             year = obj["seasonYear"]?.jsonPrimitive?.intOrNull,
             posterUrl = cover?.str("extraLarge") ?: cover?.str("large"),
             backdropUrl = obj.str("bannerImage") ?: cover?.str("extraLarge"),
             overview = desc,
             genres = genres,
+            runtimeMinutes = obj["duration"]?.jsonPrimitive?.intOrNull,
             ratings = MediaRatings(anilist = obj["averageScore"]?.jsonPrimitive?.intOrNull),
-            totalEpisodes = obj["episodes"]?.jsonPrimitive?.intOrNull,
+            seasonNumber = 1,
+            totalEpisodes = totalEps ?: airedCount,
             status = obj.str("status"),
             origin = ContentOrigin("anilist", "AniList", true)
         )
+        return baseItem.copy(episodes = AnimeIdResolver.buildAnimeEpisodes(baseItem, airedCount))
     }
 
     private fun JsonObject.str(key: String): String? =

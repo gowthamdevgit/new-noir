@@ -112,11 +112,37 @@ object UrlValidator {
         }
     }
 
+    private val SHA1_HEX_REGEX = Regex("^[a-fA-F0-9]{40}$")
+    private val BASE32_HASH_REGEX = Regex("^[A-Za-z2-7]{32}$")
+    private val MAGNET_BTIH_REGEX = Regex("""[?&]xt=urn:btih:([a-zA-Z0-9]+)""", RegexOption.IGNORE_CASE)
+
     fun isMagnetOrTorrent(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
-        return url.startsWith("magnet:", ignoreCase = true) ||
-            url.endsWith(".torrent", ignoreCase = true)
+        val trimmed = url.trim()
+        return trimmed.startsWith("magnet:", ignoreCase = true) ||
+            trimmed.substringBefore('?').substringBefore('#').endsWith(".torrent", ignoreCase = true)
     }
+
+    fun isValidInfoHash(hash: String?): Boolean {
+        if (hash.isNullOrBlank()) return false
+        val clean = hash.trim()
+        val matchesFormat = SHA1_HEX_REGEX.matches(clean) || BASE32_HASH_REGEX.matches(clean)
+        if (!matchesFormat) return false
+        // Reject placeholder repeated-character hashes (e.g. 0000... or aaaa...)
+        val lower = clean.lowercase(Locale.US)
+        if (lower.toSet().size <= 1) return false
+        return true
+    }
+
+    fun extractMagnetInfoHash(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("magnet:", ignoreCase = true)) return null
+        val candidate = MAGNET_BTIH_REGEX.find(trimmed)?.groupValues?.getOrNull(1) ?: return null
+        return candidate.takeIf { isValidInfoHash(it) }
+    }
+
+    fun isValidMagnetUri(url: String?): Boolean = extractMagnetInfoHash(url) != null
 
     fun isCloudStreamPackage(url: String): Boolean {
         return url.substringBefore('?').endsWith(".cs3", ignoreCase = true)

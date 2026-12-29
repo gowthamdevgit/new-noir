@@ -1,6 +1,7 @@
 package com.company.noir.data.repository
 
 import android.content.Context
+import com.company.noir.core.AnimeIdResolver
 import com.company.noir.core.AudioSyncConfig
 import com.company.noir.core.BuiltinExtensions
 import com.company.noir.core.Ranking
@@ -25,6 +26,8 @@ import com.company.noir.data.model.MediaItem
 import com.company.noir.data.model.MediaType
 import com.company.noir.data.model.PersonalServerConfig
 import com.company.noir.data.model.ProviderFetchStatus
+import com.company.noir.data.model.ProviderNotice
+import com.company.noir.data.model.StreamEntryCategory
 import com.company.noir.data.model.StreamSource
 import com.company.noir.data.model.SubtitleTrackInfo
 import com.company.noir.data.model.UserProfile
@@ -40,8 +43,19 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+
+data class StreamFetchBatch(
+    val streams: List<StreamSource>,
+    val statuses: List<ProviderFetchStatus>,
+    val resolvedMedia: MediaItem,
+    val resolvedSeason: Int? = null,
+    val resolvedEpisode: Int? = null,
+    val rejectedCount: Int = 0,
+    val animeMappingSummary: String? = null
+)
 
 class NoirRepository(
     context: Context,
@@ -302,52 +316,278 @@ class NoirRepository(
         )
     }
 
-    suspend fun fetchStreamsAcrossProviders(
+    suspend fun enrichAnimeMedia(media: MediaItem): MediaItem = coroutineScope {
+        if (media.type != MediaType.ANIME && media.anilistId == null) return@coroutineScope media
+        val anilistId = media.anilistId
+            ?: media.id.takeIf { it.startsWith("anilist:") }?.removePrefix("anilist:")?.toIntOrNull()
+        var current = if (anilistId != null && (media.alternativeTitles.isEmpty() || media.episodes.isEmpty())) {
+            val details = runCatching { api.fetchAniListDetails(anilistId) }.getOrNull()
+            if (details != null) {
+                media.copy(
+                    anilistId = media.anilistId ?: details.anilistId,
+                    malId = media.malId ?: details.malId,
+                    alternativeTitles = details.alternativeTitles.ifEmpty { media.alternativeTitles },
+                    animeFormat = media.animeFormat ?: details.animeFormat,
+                    totalEpisodes = media.totalEpisodes ?: details.totalEpisodes,
+                    runtimeMinutes = media.runtimeMinutes ?: details.runtimeMinutes,
+                    overview = media.overview.ifBlank { details.overview },
+                    genres = media.genres.ifEmpty { details.genres },
+                    episodes = media.episodes.ifEmpty { details.episodes },
+                    posterUrl = media.posterUrl ?: details.posterUrl,
+                    backdropUrl = media.backdropUrl ?: details.backdropUrl
+                )
+            } else media
+        } else media
+
+        val kitsuDeferred = async {
+            if (current.kitsuId == null && anilistId != null) {
+                runCatching { api.resolveKitsuIdForAniList(anilistId) }.getOrNull()
+            } else current.kitsuId
+        }
+        val imdbDeferred = async {
+            if (current.imdbId.isNullOrBlank()) {
+                val cinemeta = BuiltinExtensions.ALL_EXTENSIONS.find { it.id == "com.linvo.cinemeta" }
+                if (cinemeta != null) {
+                    val searchType = if (AnimeIdResolver.isAnimeMovie(current)) "movie" else "series"
+                    val candidates = AnimeIdResolver.collectCandidateTitles(current).take(2).flatMap { q ->
+                        runCatching { api.fetchStremioCatalog(cinemeta, searchType, "top", searchQuery = q) }
+                            .getOrDefault(emptyList())
+                    }.distinctBy { it.id }
+                    AnimeIdResolver.bestTitleMatch(current, candidates)?.imdbId
+                } else null
+            } else current.imdbId
+        }
+
+        val resolvedKitsu = kitsuDeferred.await()
+        val resolvedImdb = imdbDeferred.await()
+        current = current.copy(
+            kitsuId = current.kitsuId ?: resolvedKitsu,
+            imdbId = current.imdbId ?: resolvedImdb
+        )
+        if (current.episodes.isEmpty()) {
+            current = current.copy(episodes = AnimeIdResolver.buildAnimeEpisodes(current))
+        }
+        current
+    }
+
+    suspend fun fetchStreamsAcrossProvidersBatch(
         media: MediaItem,
-        episodeId: String? = null
-    ): Pair<List<StreamSource>, List<ProviderFetchStatus>> = coroutineScope {
+        episodeId: String? = null,
+        season: Int? = null,
+        episode: Int? = null
+    ): StreamFetchBatch = coroutineScope {
         val allExts = db.extensionDao().getAll().mapNotNull {
             runCatching { json.decodeFromString<ExtensionItem>(it.payloadJson) }.getOrNull()
         }
-        val streamProviders = allExts.filter {
-            it.enabled && it.kind == ExtensionKind.STREMIO && "stream" in it.resources
-        }
-        val targetId = episodeId ?: media.imdbId ?: media.id
-        val stremioType = when (media.type) {
-            MediaType.SERIES, MediaType.ANIME -> "series"
-            MediaType.LIVE -> "tv"
-            else -> "movie"
+
+        // For AniList anime, resolve Kitsu/IMDb IDs and alternative titles before querying providers.
+        val resolvedMedia = if (media.type == MediaType.ANIME || media.anilistId != null) {
+            enrichAnimeMedia(media)
+        } else media
+
+        val parsedRef = AnimeIdResolver.parseEpisodeRef(episodeId, season, episode)
+        val resolvedSeason = season ?: parsedRef?.season ?: resolvedMedia.seasonNumber ?: if (resolvedMedia.type == MediaType.SERIES || (resolvedMedia.type == MediaType.ANIME && !AnimeIdResolver.isAnimeMovie(resolvedMedia))) 1 else null
+        val resolvedEpisode = episode ?: parsedRef?.episode ?: resolvedMedia.episodeNumber ?: if (resolvedMedia.type == MediaType.SERIES || (resolvedMedia.type == MediaType.ANIME && !AnimeIdResolver.isAnimeMovie(resolvedMedia))) 1 else null
+
+        val diagnosticStatuses = mutableListOf<ProviderFetchStatus>()
+        val queryableProviders = mutableListOf<Pair<ExtensionItem, com.company.noir.core.ProviderTargetResolution>>()
+
+        // Classify EVERY extension so users see why only N of M providers are active.
+        allExts.forEach { ext ->
+            val isStreamCapable = "stream" in ext.resources ||
+                "aggregator" in ext.categories ||
+                "streams" in ext.categories
+            if (!isStreamCapable) return@forEach
+
+            when {
+                !ext.enabled -> {
+                    diagnosticStatuses.add(
+                        ProviderFetchStatus(
+                            providerId = ext.id,
+                            providerName = ext.name,
+                            status = "disabled",
+                            compatible = false,
+                            supportedTypes = ext.types,
+                            idPrefixes = ext.idPrefixes,
+                            message = "Disabled in Extensions"
+                        )
+                    )
+                }
+                ext.kind == ExtensionKind.NUVIO -> {
+                    diagnosticStatuses.add(
+                        ProviderFetchStatus(
+                            providerId = ext.id,
+                            providerName = ext.name,
+                            status = "unsupported_kind",
+                            compatible = false,
+                            supportedTypes = ext.types,
+                            idPrefixes = ext.idPrefixes,
+                            message = "Nuvio JS plugin repo is not directly queryable by the Stremio HTTP resolver"
+                        )
+                    )
+                }
+                ext.kind != ExtensionKind.STREMIO -> {
+                    diagnosticStatuses.add(
+                        ProviderFetchStatus(
+                            providerId = ext.id,
+                            providerName = ext.name,
+                            status = "unsupported_kind",
+                            compatible = false,
+                            supportedTypes = ext.types,
+                            idPrefixes = ext.idPrefixes,
+                            message = "Unsupported provider format (${ext.kind.name})"
+                        )
+                    )
+                }
+                "stream" !in ext.resources -> {
+                    diagnosticStatuses.add(
+                        ProviderFetchStatus(
+                            providerId = ext.id,
+                            providerName = ext.name,
+                            status = "needs_config",
+                            compatible = false,
+                            supportedTypes = ext.types,
+                            idPrefixes = ext.idPrefixes,
+                            message = "Addon manifest needs configuration to enable stream resources",
+                            notices = listOf(
+                                ProviderNotice(
+                                    providerId = ext.id,
+                                    providerName = ext.name,
+                                    category = StreamEntryCategory.CONFIGURATION_ERROR,
+                                    title = "Configure ${ext.name} manifest URL to enable streams",
+                                    detail = ext.description,
+                                    reason = "missing_stream_resource"
+                                )
+                            )
+                        )
+                    )
+                }
+                else -> {
+                    val target = AnimeIdResolver.resolveTargetForProvider(
+                        provider = ext,
+                        media = resolvedMedia,
+                        episodeId = episodeId,
+                        seasonOverride = resolvedSeason,
+                        episodeOverride = resolvedEpisode
+                    )
+                    if (!target.compatible || target.requestId.isNullOrBlank()) {
+                        diagnosticStatuses.add(
+                            ProviderFetchStatus(
+                                providerId = ext.id,
+                                providerName = ext.name,
+                                status = "incompatible",
+                                compatible = false,
+                                requestType = target.stremioType,
+                                supportedTypes = ext.types,
+                                idPrefixes = ext.idPrefixes,
+                                message = target.incompatibilityReason ?: "Incompatible with this title"
+                            )
+                        )
+                    } else {
+                        queryableProviders.add(ext to target)
+                    }
+                }
+            }
         }
 
-        val deferred = streamProviders.map { provider ->
+        val deferred = queryableProviders.map { (provider, target) ->
             async {
                 val start = System.currentTimeMillis()
-                try {
-                    val streams = api.fetchStremioStreams(provider, stremioType, targetId)
-                    val elapsed = System.currentTimeMillis() - start
-                    streams to ProviderFetchStatus(
-                        providerId = provider.id,
-                        providerName = provider.name,
-                        status = if (streams.isNotEmpty()) "ok" else "empty",
-                        streamCount = streams.size,
-                        latencyMs = elapsed
-                    )
-                } catch (e: Exception) {
+                val timedResult = withTimeoutOrNull(14_000L) {
+                    try {
+                        val (parsed, httpStatus) = api.fetchStremioStreamsDetailed(
+                            extension = provider,
+                            type = target.stremioType,
+                            mediaId = target.requestId!!
+                        )
+                        val elapsed = System.currentTimeMillis() - start
+                        val finalStatus = parsed.providerStatusOverride
+                            ?: if (parsed.streams.isNotEmpty()) "ok" else "empty"
+                        parsed to ProviderFetchStatus(
+                            providerId = provider.id,
+                            providerName = provider.name,
+                            status = finalStatus,
+                            streamCount = parsed.streams.size,
+                            rawStreamCount = parsed.rawStreamCount,
+                            rejectedCount = parsed.rejectedCount,
+                            latencyMs = elapsed,
+                            requestType = target.stremioType,
+                            requestId = target.requestId,
+                            httpStatus = httpStatus,
+                            compatible = true,
+                            supportedTypes = provider.types,
+                            idPrefixes = provider.idPrefixes,
+                            message = parsed.statusMessage,
+                            notices = parsed.notices
+                        )
+                    } catch (e: Exception) {
+                        val elapsed = System.currentTimeMillis() - start
+                        val rawMsg = e.message?.take(120) ?: "Request failed"
+                        val isAuth = rawMsg.contains("401") || rawMsg.contains("403")
+                        val isRate = rawMsg.contains("429")
+                        val inferredStatus = when {
+                            isAuth -> "auth_required"
+                            isRate -> "rate_limited"
+                            else -> "error"
+                        }
+                        null to ProviderFetchStatus(
+                            providerId = provider.id,
+                            providerName = provider.name,
+                            status = inferredStatus,
+                            latencyMs = elapsed,
+                            requestType = target.stremioType,
+                            requestId = target.requestId,
+                            compatible = true,
+                            supportedTypes = provider.types,
+                            idPrefixes = provider.idPrefixes,
+                            message = rawMsg
+                        )
+                    }
+                }
+
+                if (timedResult == null) {
                     val elapsed = System.currentTimeMillis() - start
                     emptyList<StreamSource>() to ProviderFetchStatus(
                         providerId = provider.id,
                         providerName = provider.name,
-                        status = "error",
+                        status = "timeout",
                         latencyMs = elapsed,
-                        message = e.message?.take(80) ?: "Failed"
+                        requestType = target.stremioType,
+                        requestId = target.requestId,
+                        compatible = true,
+                        supportedTypes = provider.types,
+                        idPrefixes = provider.idPrefixes,
+                        message = "Timed out after 14s"
                     )
+                } else {
+                    (timedResult.first?.streams.orEmpty()) to timedResult.second
                 }
             }
         }
+
         val results = deferred.awaitAll()
-        val combined = Ranking.dedupeStreams(results.flatMap { it.first })
-        val statuses = results.map { it.second }
-        combined to statuses
+        val combined = Ranking.dedupeStreams(
+            results.flatMap { it.first }.filter { it.isPlayableOrTorrent }
+        )
+        val allStatuses = results.map { it.second } + diagnosticStatuses
+        val totalRejected = allStatuses.sumOf { it.rejectedCount }
+        StreamFetchBatch(
+            streams = combined,
+            statuses = allStatuses,
+            resolvedMedia = resolvedMedia,
+            resolvedSeason = resolvedSeason,
+            resolvedEpisode = resolvedEpisode,
+            rejectedCount = totalRejected,
+            animeMappingSummary = AnimeIdResolver.formatAnimeMappingSummary(resolvedMedia, resolvedSeason, resolvedEpisode)
+        )
+    }
+
+    suspend fun fetchStreamsAcrossProviders(
+        media: MediaItem,
+        episodeId: String? = null
+    ): Pair<List<StreamSource>, List<ProviderFetchStatus>> {
+        val batch = fetchStreamsAcrossProvidersBatch(media, episodeId)
+        return batch.streams to batch.statuses
     }
 
     suspend fun fetchSubtitlesAcrossProviders(media: MediaItem, episodeId: String? = null): List<SubtitleTrackInfo> =
@@ -358,11 +598,11 @@ class NoirRepository(
             val subProviders = allExts.filter {
                 it.enabled && it.kind == ExtensionKind.STREMIO && "subtitles" in it.resources
             }
-            val targetId = episodeId ?: media.imdbId ?: media.id
-            val stremioType = if (media.type == MediaType.SERIES || media.type == MediaType.ANIME) "series" else "movie"
             subProviders.map { provider ->
                 async {
-                    runCatching { api.fetchStremioSubtitles(provider, stremioType, targetId) }
+                    val target = AnimeIdResolver.resolveTargetForProvider(provider, media, episodeId)
+                    if (!target.compatible || target.requestId.isNullOrBlank()) return@async emptyList()
+                    runCatching { api.fetchStremioSubtitles(provider, target.stremioType, target.requestId) }
                         .getOrDefault(emptyList())
                 }
             }.awaitAll().flatten()

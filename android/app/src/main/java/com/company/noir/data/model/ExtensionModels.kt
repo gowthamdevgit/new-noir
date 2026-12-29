@@ -95,11 +95,37 @@ data class ExtensionConfigBackup(
 )
 
 @Serializable
+data class ProviderNotice(
+    val providerId: String,
+    val providerName: String,
+    val category: StreamEntryCategory,
+    val title: String,
+    val detail: String = "",
+    val externalUrl: String? = null,
+    val reason: String = ""
+)
+
+@Serializable
 data class ProviderFetchStatus(
     val providerId: String,
     val providerName: String,
-    val status: String, // loading, ok, empty, error, timeout
+    val status: String, // ok, empty, auth_required, needs_config, rate_limited, incompatible, error, timeout, disabled, unsupported_kind
     val streamCount: Int = 0,
+    val rawStreamCount: Int = 0,
+    val rejectedCount: Int = 0,
     val latencyMs: Long = 0L,
-    val message: String? = null
-)
+    val message: String? = null,
+    val requestType: String? = null,
+    val requestId: String? = null,
+    val httpStatus: Int? = null,
+    val compatible: Boolean = true,
+    val supportedTypes: List<String> = emptyList(),
+    val idPrefixes: List<String> = emptyList(),
+    val notices: List<ProviderNotice> = emptyList()
+) {
+    val isErrorOrBlocked: Boolean
+        get() = status in setOf("error", "timeout", "auth_required", "needs_config", "rate_limited")
+
+    val isActionableNotice: Boolean
+        get() = notices.isNotEmpty() || status in setOf("auth_required", "needs_config", "rate_limited")
+}

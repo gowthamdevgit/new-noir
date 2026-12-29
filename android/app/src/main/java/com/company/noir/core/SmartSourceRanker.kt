@@ -18,6 +18,11 @@ object SmartSourceRanker {
         stream: StreamSource,
         prefs: SmartRankPreferences = SmartRankPreferences()
     ): StreamSource {
+        // Never score announcements, auth prompts, config errors, donations, or external links.
+        if (!stream.isPlayableOrTorrent) {
+            return stream.copy(smartScore = 0.0, scoreReasons = emptyList(), isBestMatch = false)
+        }
+
         var score = 0.0
         val reasons = mutableListOf<String>()
 
@@ -56,6 +61,7 @@ object SmartSourceRanker {
 
         score += when {
             stream.resolutionHeight >= 2160 -> 18.0
+            stream.resolutionHeight >= 1440 -> 17.0
             stream.resolutionHeight >= 1080 -> 16.0
             stream.resolutionHeight >= 720 -> 10.0
             stream.resolutionHeight >= 480 -> 4.0
@@ -81,8 +87,8 @@ object SmartSourceRanker {
             }
         }
 
-        if (stream.healthStatus == "dead") {
-            score -= 50.0
+        if (stream.healthStatus == "dead" || stream.healthStatus == "html" || stream.healthStatus == "invalid_content") {
+            score -= 80.0
             reasons.add("Unreachable")
         } else if (stream.healthStatus == "ok") {
             score += 8.0
@@ -94,8 +100,9 @@ object SmartSourceRanker {
         }
 
         return stream.copy(
-            smartScore = score.coerceAtLeast(0.0),
-            scoreReasons = reasons
+            smartScore = score.coerceIn(0.0, 100.0),
+            scoreReasons = reasons,
+            isBestMatch = false
         )
     }
 
@@ -104,8 +111,12 @@ object SmartSourceRanker {
         sortMode: StreamSortMode = StreamSortMode.SMART,
         prefs: SmartRankPreferences = SmartRankPreferences()
     ): List<StreamSource> {
-        val scored = streams.map { scoreStream(it, prefs) }
-        return when (sortMode) {
+        // Strictly validate eligibility BEFORE scoring, ranking, or Best Match calculation.
+        val eligible = streams.filter { it.isPlayableOrTorrent && (!it.url.isNullOrBlank() || UrlValidator.isValidInfoHash(it.infoHash)) }
+        if (eligible.isEmpty()) return emptyList()
+
+        val scored = eligible.map { scoreStream(it, prefs) }
+        val sorted = when (sortMode) {
             StreamSortMode.SMART -> scored.sortedByDescending { it.smartScore }
             StreamSortMode.QUALITY -> scored.sortedWith(
                 compareByDescending<StreamSource> { it.resolutionHeight }
@@ -127,5 +138,15 @@ object SmartSourceRanker {
                     .thenByDescending { it.smartScore }
             )
         }
+
+        // Only award Best Match to a single healthy playable/torrent stream with a genuine score.
+        val bestCandidateId = sorted.firstOrNull {
+            it.healthStatus != "dead" &&
+                it.healthStatus != "html" &&
+                it.healthStatus != "invalid_content" &&
+                it.smartScore >= 10.0
+        }?.id
+
+        return sorted.map { it.copy(isBestMatch = bestCandidateId != null && it.id == bestCandidateId) }
     }
 }

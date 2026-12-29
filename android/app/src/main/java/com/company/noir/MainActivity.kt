@@ -270,7 +270,9 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                     media = media,
                     primaryStream = stream,
                     externalAudioStream = pendingExternalAudio,
-                    episodeId = streamSheetState.episodeId
+                    episodeId = streamSheetState.episodeId,
+                    season = streamSheetState.season,
+                    episode = streamSheetState.episode
                 )
                 pendingExternalAudio = null
                 if (currentRoute != NoirRoutes.PLAYER) {
@@ -280,6 +282,11 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
             onUseAsExternalAudio = { audioStream ->
                 pendingExternalAudio = audioStream
                 viewModel.showMessage("Selected Audio 2: ${audioStream.providerName}. Now pick a video stream.")
+            },
+            onRetrySearch = { viewModel.retryStreamSearch() },
+            onManageProviders = {
+                viewModel.closeStreamSheet()
+                navController.navigate(NoirRoutes.EXTENSIONS)
             }
         )
     }

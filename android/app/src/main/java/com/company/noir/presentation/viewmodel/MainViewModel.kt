@@ -74,9 +74,13 @@ data class StreamSheetState(
     val isOpen: Boolean = false,
     val media: MediaItem? = null,
     val episodeId: String? = null,
+    val season: Int? = null,
+    val episode: Int? = null,
     val isLoading: Boolean = false,
     val streams: List<StreamSource> = emptyList(),
     val statuses: List<ProviderFetchStatus> = emptyList(),
+    val rejectedCount: Int = 0,
+    val animeMappingSummary: String? = null,
     val sortMode: StreamSortMode = StreamSortMode.SMART,
     val activeFilter: String = "All",
     val error: String? = null
@@ -314,10 +318,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isLoadingDetails.value = true
             val cinemeta = BuiltinExtensions.ALL_EXTENSIONS.find { it.id == "com.linvo.cinemeta" }
-            val targetType = if (item.type == MediaType.SERIES || item.type == MediaType.ANIME) "series" else "movie"
-            val enriched = if (cinemeta != null && item.id.startsWith("tt")) {
-                runCatching { repository.api.fetchStremioMeta(cinemeta, targetType, item.id) }.getOrNull()
-            } else null
+            val enriched = when {
+                item.type == MediaType.ANIME || item.anilistId != null -> {
+                    runCatching { repository.enrichAnimeMedia(item) }.getOrNull()
+                }
+                cinemeta != null && item.id.startsWith("tt") -> {
+                    val targetType = if (item.type == MediaType.SERIES) "series" else "movie"
+                    runCatching { repository.api.fetchStremioMeta(cinemeta, targetType, item.id) }.getOrNull()
+                }
+                else -> null
+            }
             if (enriched != null) {
                 _selectedMedia.value = enriched.copy(
                     isTamilNative = item.isTamilNative || enriched.isTamilNative,
@@ -329,27 +339,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openStreamSheet(media: MediaItem, episodeId: String? = null) {
-        _streamSheet.value = StreamSheetState(isOpen = true, media = media, episodeId = episodeId, isLoading = true)
+    fun openStreamSheet(
+        media: MediaItem,
+        episodeId: String? = null,
+        season: Int? = null,
+        episode: Int? = null
+    ) {
+        _streamSheet.value = StreamSheetState(
+            isOpen = true,
+            media = media,
+            episodeId = episodeId,
+            season = season,
+            episode = episode,
+            isLoading = true
+        )
         viewModelScope.launch {
-            val (streams, statuses) = repository.fetchStreamsAcrossProviders(media, episodeId)
+            val batch = repository.fetchStreamsAcrossProvidersBatch(
+                media = media,
+                episodeId = episodeId,
+                season = season,
+                episode = episode
+            )
             val ranked = SmartSourceRanker.rankStreams(
-                streams,
+                batch.streams,
                 sortMode = _streamSheet.value.sortMode,
                 prefs = SmartRankPreferences(
                     preferredLanguage = settings.value.preferredAudioLanguage,
                     prioritizeTamil = settings.value.prioritizeTamilAudio
                 )
             )
+            // Keep selected media updated if AniList IDs/episodes were resolved
+            if (_selectedMedia.value?.id == batch.resolvedMedia.id) {
+                _selectedMedia.value = batch.resolvedMedia
+            }
             _streamSheet.update {
                 it.copy(
+                    media = batch.resolvedMedia,
+                    season = batch.resolvedSeason,
+                    episode = batch.resolvedEpisode,
                     isLoading = false,
                     streams = ranked,
-                    statuses = statuses,
-                    error = if (ranked.isEmpty()) "No playable streams returned by enabled providers." else null
+                    statuses = batch.statuses,
+                    rejectedCount = batch.rejectedCount,
+                    animeMappingSummary = batch.animeMappingSummary,
+                    error = if (ranked.isEmpty()) "No playable streams found." else null
                 )
             }
         }
+    }
+
+    fun retryStreamSearch() {
+        val current = _streamSheet.value
+        val media = current.media ?: return
+        openStreamSheet(
+            media = media,
+            episodeId = current.episodeId,
+            season = current.season,
+            episode = current.episode
+        )
     }
 
     fun closeStreamSheet() {
@@ -379,13 +426,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val (status, latency) = repository.api.probeStreamHealth(url, stream.headers, settings.value.allowLanHosts)
             _streamSheet.update { state ->
-                state.copy(
-                    streams = state.streams.map {
-                        if (it.id == stream.id) it.copy(healthStatus = status, latencyMs = latency) else it
-                    }
+                val updated = state.streams.map {
+                    if (it.id == stream.id) it.copy(healthStatus = status, latencyMs = latency) else it
+                }
+                val ranked = SmartSourceRanker.rankStreams(
+                    updated,
+                    sortMode = state.sortMode,
+                    prefs = SmartRankPreferences(
+                        preferredLanguage = settings.value.preferredAudioLanguage,
+                        prioritizeTamil = settings.value.prioritizeTamilAudio
+                    )
                 )
+                state.copy(streams = ranked)
             }
-            showMessage(if (status == "ok") "Stream reachable (${latency}ms)" else "Stream unreachable")
+            val msg = when (status) {
+                "ok" -> "Stream reachable (${latency}ms)"
+                "html" -> "URL returned an HTML page, not playable video"
+                "auth_required" -> "Authentication required for this stream"
+                "rate_limited" -> "Provider rate limit exceeded"
+                "invalid_content" -> "URL did not return playable media"
+                else -> "Stream unreachable"
+            }
+            showMessage(msg)
         }
     }
 
