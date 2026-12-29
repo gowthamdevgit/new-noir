@@ -45,7 +45,7 @@ Seeded automatically by `BuiltinExtensions.kt` on first launch and merged non-de
 
 All external requests pass through `NoirHttpClient` + `UrlValidator` (blocking non-HTTP schemes, cloud metadata addresses, and local/private ranges unless the user explicitly enables LAN access).
 
-## 3. Cloud Firestore Schema (Parity with Web App)
+## 3. Cloud Firestore Schema
 - `/users/{uid}`
 - `/users/{uid}/profiles/{profileId}`
 - `/users/{uid}/profiles/{profileId}/watchHistory/{docId}`
