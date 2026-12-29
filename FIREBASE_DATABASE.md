@@ -1,7 +1,7 @@
 # NOIR Cloud Firestore Database Schema (`FIREBASE_DATABASE.md`)
 
 ## Database Instance
-- **Database ID**: `ai-studio-noir-4251d860-0ecc-441c-8cb5-5a31fdaee99a`
+- **Database ID**: `default`
 - **Edition**: Firestore Enterprise (free-tier Spark compatible)
 - **Rules**: `/firestore.rules` (default deny catch-all, strict allowlists, server timestamps)
 - **Indexes**: `/firestore.indexes.json`

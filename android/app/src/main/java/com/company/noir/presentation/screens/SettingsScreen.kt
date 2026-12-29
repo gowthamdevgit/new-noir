@@ -1,6 +1,7 @@
 package com.company.noir.presentation.screens
 
 import android.media.MediaCodecList
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,14 +17,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -31,15 +40,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.BorderStroke
+import com.company.noir.BuildConfig
+import com.company.noir.R
+import com.company.noir.core.TimeFormatters
 import com.company.noir.data.model.ACCENT_PRESETS
 import com.company.noir.data.model.AspectRatioMode
+import com.company.noir.data.model.SUPPORTED_AUDIO_LANGUAGES
 import com.company.noir.presentation.components.BadgeTone
 import com.company.noir.presentation.components.MediaBadge
 import com.company.noir.presentation.components.NoirFilterChip
 import com.company.noir.presentation.components.NoirSwitchRow
 import com.company.noir.presentation.components.NoirTopAppBar
+import com.company.noir.presentation.theme.LocalNoirAccent
 import com.company.noir.presentation.theme.NoirColors
 import com.company.noir.presentation.theme.parseHexColor
 import com.company.noir.presentation.viewmodel.MainViewModel
@@ -48,9 +67,19 @@ import com.company.noir.presentation.viewmodel.MainViewModel
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenLogin: () -> Unit = {},
+    onOpenCloudSync: () -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsState()
+    val audioCacheSummary by viewModel.audioCacheSummary.collectAsState()
+    val authSnapshot by viewModel.authSnapshot.collectAsState()
+    val firebaseDiagnostics by viewModel.firebaseDiagnostics.collectAsState()
+    val accent = LocalNoirAccent.current
+
+    LaunchedEffect(Unit) {
+        viewModel.repository.audioCacheManager.refreshSummary()
+    }
 
     val supportedDecoders = remember {
         runCatching {
@@ -85,6 +114,71 @@ fun SettingsScreen(
                 .padding(bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Account & Firebase Cloud Sync Quick Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(NoirColors.SurfaceSecondary)
+                    .border(0.75.dp, NoirColors.Border, RoundedCornerShape(18.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Account & Cloud DB", style = MaterialTheme.typography.titleMedium)
+                    MediaBadge(
+                        text = firebaseDiagnostics.statusText.uppercase(),
+                        tone = when {
+                            !firebaseDiagnostics.isAppConfigured -> BadgeTone.WARNING
+                            authSnapshot == null -> BadgeTone.MUTED
+                            authSnapshot?.isEmailVerified == false -> BadgeTone.WARNING
+                            else -> BadgeTone.SUCCESS
+                        }
+                    )
+                }
+                Text(
+                    text = authSnapshot?.email ?: firebaseDiagnostics.detailText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NoirColors.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = if (authSnapshot == null) onOpenLogin else onOpenCloudSync,
+                        border = BorderStroke(0.75.dp, NoirColors.Border),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = if (authSnapshot == null) "Sign In / Register" else "Manage Sync",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp,
+                            maxLines = 1
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenCloudSync,
+                        border = BorderStroke(0.75.dp, NoirColors.Border),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Firebase Diagnostics",
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.5.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
             // Accent Color Presets with FlowRow so narrow phones never clip
             Column(
                 modifier = Modifier
@@ -156,6 +250,32 @@ fun SettingsScreen(
                     checked = settings.prioritizeTamilAudio,
                     onCheckedChange = { v -> viewModel.updateSettings { it.copy(prioritizeTamilAudio = v) } }
                 )
+                HorizontalDivider(color = NoirColors.BorderSubtle, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Preferred Audio Language", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Automatically selects this embedded audio track when available unless overridden.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NoirColors.TextTertiary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SUPPORTED_AUDIO_LANGUAGES.take(8).forEach { lang ->
+                            NoirFilterChip(
+                                label = lang,
+                                selected = settings.preferredAudioLanguage.equals(lang, ignoreCase = true),
+                                onClick = { viewModel.updateSettings { it.copy(preferredAudioLanguage = lang) } }
+                            )
+                        }
+                    }
+                }
                 HorizontalDivider(color = NoirColors.BorderSubtle, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
                 NoirSwitchRow(
                     title = "Hardware Video Decoding",
@@ -318,6 +438,155 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // Storage -> External Audio Cache Management
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(NoirColors.SurfaceSecondary)
+                    .border(0.75.dp, NoirColors.Border, RoundedCornerShape(18.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "STORAGE · EXTERNAL AUDIO CACHE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NoirColors.TextTertiary
+                )
+                Text("External Audio Cache", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Temp cache: ${formatMb(audioCacheSummary.temporaryBytes)} (${audioCacheSummary.temporaryCount} tracks) · Downloaded offline: ${formatMb(audioCacheSummary.permanentBytes)} (${audioCacheSummary.permanentCount})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NoirColors.TextSecondary
+                )
+
+                Text("Temporary Cache Limit", style = MaterialTheme.typography.bodySmall, color = NoirColors.TextTertiary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(256L, 512L, 1024L, 2048L).forEach { mb ->
+                        val bytes = mb * 1024L * 1024L
+                        NoirFilterChip(
+                            label = if (mb >= 1024L) "${mb / 1024} GB" else "$mb MB",
+                            selected = settings.audioCacheMaxBytes == bytes,
+                            onClick = { viewModel.updateSettings { it.copy(audioCacheMaxBytes = bytes) } }
+                        )
+                    }
+                }
+
+                NoirSwitchRow(
+                    title = "Automatic LRU Cleanup",
+                    subtitle = "Evict oldest unused temporary audio when limit is reached (never removes active playback or permanent downloads)",
+                    checked = settings.audioCacheAutoCleanup,
+                    onCheckedChange = { v -> viewModel.updateSettings { it.copy(audioCacheAutoCleanup = v) } }
+                )
+
+                if (audioCacheSummary.entries.isNotEmpty()) {
+                    HorizontalDivider(color = NoirColors.BorderSubtle, thickness = 0.5.dp)
+                    audioCacheSummary.entries.take(8).forEach { entry ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(NoirColors.Card)
+                                .border(0.75.dp, NoirColors.BorderSubtle, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${entry.mediaTitle} · ${entry.languageName}",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val detail = listOfNotNull(
+                                    entry.codec,
+                                    entry.channels,
+                                    formatMb(entry.sizeBytes),
+                                    entry.durationMs.takeIf { it > 0L }?.let { TimeFormatters.formatDurationMs(it) },
+                                    if (entry.isPermanentDownload) "Downloaded" else "Temp Cache"
+                                ).joinToString(" · ")
+                                Text(
+                                    text = detail,
+                                    fontSize = 11.sp,
+                                    color = NoirColors.TextTertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(onClick = { viewModel.deleteCachedAudioEntry(entry.cacheId) }) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Delete cached audio",
+                                    tint = NoirColors.TextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { viewModel.clearTemporaryAudioCache() },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(0.75.dp, NoirColors.Border),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Clear Temporary Audio", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            // About Noir with official PNG logo
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(NoirColors.SurfaceSecondary)
+                    .border(0.75.dp, NoirColors.Border, RoundedCornerShape(18.dp))
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.noir_logo),
+                    contentDescription = "NOIR Logo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(56.dp)
+                )
+                Spacer(Modifier.width(14.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text("NOIR", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Version ${BuildConfig.VERSION_NAME} · AMOLED Media & OTT Discovery",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NoirColors.TextSecondary
+                    )
+                    Text(
+                        text = "Streaming availability data powered by TMDB & JustWatch.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NoirColors.TextTertiary
+                    )
+                }
+            }
         }
+    }
+}
+
+private fun formatMb(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    val mb = bytes.toDouble() / (1024.0 * 1024.0)
+    return if (mb >= 1024.0) {
+        String.format("%.2f GB", mb / 1024.0)
+    } else {
+        String.format("%.1f MB", mb)
     }
 }

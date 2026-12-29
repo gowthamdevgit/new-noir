@@ -341,34 +341,7 @@ class ApiClients(
     }
 
     suspend fun fetchTmdbTrending(apiKey: String, mediaType: String = "movie"): List<MediaItem> {
-        if (apiKey.isBlank()) return emptyList()
-        val url = "https://api.themoviedb.org/3/trending/$mediaType/week?api_key=${encode(apiKey)}"
-        val body = http.getString(url)
-        val results = json.parseToJsonElement(body).jsonObject["results"]?.jsonArray ?: return emptyList()
-        return results.mapNotNull { elem ->
-            val o = elem as? JsonObject ?: return@mapNotNull null
-            val id = o["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-            val title = o.str("title") ?: o.str("name") ?: return@mapNotNull null
-            val posterPath = o.str("poster_path")
-            val backdropPath = o.str("backdrop_path")
-            val year = (o.str("release_date") ?: o.str("first_air_date"))?.take(4)?.toIntOrNull()
-            val origLang = o.str("original_language")
-            MediaItem(
-                id = "tmdb:$id",
-                tmdbId = id,
-                title = title,
-                type = if (mediaType == "tv") MediaType.SERIES else MediaType.MOVIE,
-                year = year,
-                posterUrl = posterPath?.let { "https://image.tmdb.org/t/p/w500$it" },
-                backdropUrl = backdropPath?.let { "https://image.tmdb.org/t/p/original$it" },
-                overview = o.str("overview").orEmpty(),
-                ratings = MediaRatings(tmdb = o["vote_average"]?.jsonPrimitive?.doubleOrNull),
-                originalLanguage = origLang,
-                isTamilNative = origLang == "ta",
-                origin = ContentOrigin("tmdb", "TMDB", false),
-                popularity = o["popularity"]?.jsonPrimitive?.doubleOrNull ?: 0.0
-            )
-        }
+        return TmdbClient(http).fetchTrending(apiKey, mediaType)
     }
 
     suspend fun fetchMdbListRatings(apiKey: String, imdbId: String): MediaRatings? {
@@ -378,6 +351,7 @@ class ApiClients(
         val obj = json.parseToJsonElement(body).jsonObject
         val ratingsArr = obj["ratings"]?.jsonArray.orEmpty()
         var imdb: Double? = null
+        var imdbVotes: Int? = null
         var rt: Int? = null
         var meta: Int? = null
         var tmdb: Double? = null
@@ -385,14 +359,29 @@ class ApiClients(
             val r = elem as? JsonObject ?: return@forEach
             val src = r.str("source")?.lowercase(Locale.US)
             val valNum = r["value"]?.jsonPrimitive?.doubleOrNull
+            val votesNum = r["votes"]?.jsonPrimitive?.intOrNull
             when (src) {
-                "imdb" -> imdb = valNum
+                "imdb" -> {
+                    imdb = valNum
+                    imdbVotes = votesNum
+                }
                 "tomatoes" -> rt = valNum?.toInt()
                 "metacritic" -> meta = valNum?.toInt()
                 "tmdb" -> tmdb = valNum?.div(10.0)
             }
         }
-        return MediaRatings(imdb = imdb, tmdb = tmdb, rottenTomatoes = rt, metacritic = meta)
+        return MediaRatings(imdb = imdb, imdbVotes = imdbVotes, tmdb = tmdb, rottenTomatoes = rt, metacritic = meta)
+    }
+
+    suspend fun fetchCinemetaImdbRating(imdbId: String, isTv: Boolean): Double? {
+        if (!imdbId.startsWith("tt", ignoreCase = true)) return null
+        val type = if (isTv) "series" else "movie"
+        val url = "https://v3-cinemeta.strem.io/meta/$type/${encode(imdbId)}.json"
+        val res = http.getResponse(url)
+        if (res.statusCode !in 200..299 || res.body.isBlank()) return null
+        val meta = runCatching { json.parseToJsonElement(res.body).jsonObject["meta"]?.jsonObject }.getOrNull()
+            ?: return null
+        return meta.str("imdbRating")?.toDoubleOrNull()?.takeIf { it > 0.0 }
     }
 
     suspend fun fetchPersonalServerItems(

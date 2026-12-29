@@ -1,6 +1,9 @@
 package com.company.noir.data.remote.firebase
 
+import com.company.noir.data.model.AspectRatioMode
 import com.company.noir.data.model.ExtensionItem
+import com.company.noir.data.model.ExtensionKind
+import com.company.noir.data.model.MediaType
 import com.company.noir.data.model.WatchProgress
 import java.security.MessageDigest
 import java.util.Locale
@@ -14,12 +17,143 @@ data class FirestoreUsageEstimate(
 
 object SyncHelpers {
 
+    const val DEFAULT_FIRESTORE_DATABASE_ID = "default"
+    const val STANDARD_FIRESTORE_DATABASE_ID = "(default)"
+
+    private val validFirestoreIdRegex = Regex("""^[a-zA-Z0-9_\-]+$""")
+    private val hexColorRegex = Regex("""^#[0-9a-fA-F]{6}$""")
+    private val emailRegex = Regex("""^[A-Za-z0-9+_.\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$""")
+
+    /**
+     * Enforces firestore.rules `isValidId(id)`: `^[a-zA-Z0-9_\-]+$` (1..128 chars).
+     * Converts colons, slashes, dots, whitespace, and punctuation cleanly to underscores.
+     */
     fun sanitizeDocId(raw: String): String {
         val cleaned = raw.trim()
-            .replace(Regex("""[/\\#?\[\]]+"""), "_")
-            .replace(Regex("""\s+"""), "_")
+            .replace(Regex("""[^a-zA-Z0-9_\-]+"""), "_")
+            .replace(Regex("""_+"""), "_")
+            .trim('_')
             .take(120)
-        return cleaned.ifBlank { "doc_${raw.hashCode()}" }
+        if (cleaned.isNotBlank() && validFirestoreIdRegex.matches(cleaned)) {
+            return cleaned
+        }
+        val hash = raw.hashCode().toUInt().toString(16)
+        return "doc_$hash"
+    }
+
+    fun isValidFirestoreId(id: String?): Boolean {
+        return !id.isNullOrBlank() && id.length <= 128 && validFirestoreIdRegex.matches(id)
+    }
+
+    fun toBlueprintMediaType(type: MediaType): String {
+        return when (type) {
+            MediaType.MOVIE -> "movie"
+            MediaType.SERIES -> "series"
+            MediaType.ANIME -> "anime"
+            MediaType.LIVE -> "tv"
+            MediaType.DOCUMENTARY -> "movie"
+        }
+    }
+
+    fun fromBlueprintMediaType(raw: String?): MediaType {
+        return when (raw?.trim()?.lowercase(Locale.US)) {
+            "series" -> MediaType.SERIES
+            "anime" -> MediaType.ANIME
+            "tv", "channel", "live" -> MediaType.LIVE
+            "documentary" -> MediaType.DOCUMENTARY
+            else -> MediaType.MOVIE
+        }
+    }
+
+    fun toBlueprintAddonType(kind: ExtensionKind): String {
+        return when (kind) {
+            ExtensionKind.STREMIO -> "STREMIO"
+            ExtensionKind.NUVIO -> "NUVIO_REPO"
+            ExtensionKind.M3U -> "M3U"
+            ExtensionKind.CLOUDSTREAM_UNSUPPORTED -> "CUSTOM"
+        }
+    }
+
+    fun fromBlueprintAddonType(raw: String?): ExtensionKind {
+        return when (raw?.trim()?.uppercase(Locale.US)) {
+            "NUVIO_REPO", "NUVIO" -> ExtensionKind.NUVIO
+            "M3U" -> ExtensionKind.M3U
+            else -> ExtensionKind.STREMIO
+        }
+    }
+
+    fun toBlueprintAspectRatio(mode: AspectRatioMode): String {
+        return when (mode) {
+            AspectRatioMode.FILL -> "Fill"
+            AspectRatioMode.ZOOM -> "Zoom"
+            else -> "Fit"
+        }
+    }
+
+    fun fromBlueprintAspectRatio(raw: String?): AspectRatioMode {
+        return when (raw?.trim()) {
+            "Fill" -> AspectRatioMode.FILL
+            "Zoom" -> AspectRatioMode.ZOOM
+            else -> AspectRatioMode.FIT
+        }
+    }
+
+    fun sanitizeHttpUrlOrNull(raw: String?, maxLen: Int = 600): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.length < 8 || trimmed.length > maxLen) return null
+        val lower = trimmed.lowercase(Locale.US)
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null
+        return trimmed
+    }
+
+    fun sanitizeHexColorOrDefault(raw: String?, fallback: String = "#FF334B"): String {
+        val trimmed = raw?.trim().orEmpty()
+        return if (hexColorRegex.matches(trimmed)) trimmed else fallback
+    }
+
+    fun isValidEmail(email: String): Boolean {
+        val trimmed = email.trim()
+        return trimmed.length in 3..254 && emailRegex.matches(trimmed)
+    }
+
+    fun validateLoginInput(email: String, password: String): String? {
+        if (!isValidEmail(email)) return "Please enter a valid email address."
+        if (password.length < 6) return "Password must be at least 6 characters."
+        return null
+    }
+
+    fun validateRegisterInput(
+        name: String,
+        email: String,
+        password: String,
+        confirmPassword: String
+    ): String? {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return "Please enter your display name."
+        if (cleanName.length > 80) return "Display name must be 80 characters or fewer."
+        if (!isValidEmail(email)) return "Please enter a valid email address."
+        if (password.length < 6) return "Password must be at least 6 characters."
+        if (password != confirmPassword) return "Passwords do not match."
+        return null
+    }
+
+    fun passwordStrengthScore(password: String): Int {
+        if (password.length < 6) return 0
+        var score = 1
+        if (password.length >= 8) score++
+        if (password.any { it.isDigit() } && password.any { it.isLetter() }) score++
+        if (password.any { !it.isLetterOrDigit() } && password.any { it.isUpperCase() }) score++
+        return score.coerceIn(0, 4)
+    }
+
+    fun passwordStrengthLabel(score: Int): String {
+        return when (score) {
+            0 -> "Too short"
+            1 -> "Weak"
+            2 -> "Fair"
+            3 -> "Good"
+            else -> "Strong"
+        }
     }
 
     fun computeProgressPercentage(positionMs: Long, durationMs: Long): Double {
@@ -64,8 +198,8 @@ object SyncHelpers {
     fun stripSensitiveStreamFields(map: Map<String, Any?>): Map<String, Any?> {
         val forbidden = setOf(
             "url", "streamurl", "directurl", "externalurl", "infohash", "magnet",
-            "headers", "proxyheaders", "token", "accesstoken", "apikey", "password",
-            "authorization", "cookie", "secret"
+            "signedurl", "headers", "proxyheaders", "token", "accesstoken",
+            "apikey", "password", "authorization", "cookie", "secret"
         )
         return map.filterKeys { it.lowercase(Locale.US) !in forbidden }
     }

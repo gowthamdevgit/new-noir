@@ -2,6 +2,7 @@ package com.company.noir.core
 
 import com.company.noir.data.model.AudioVerificationState
 import com.company.noir.data.model.StreamFormat
+import com.company.noir.data.model.StreamHealthState
 import com.company.noir.data.model.StreamSortMode
 import com.company.noir.data.model.StreamSource
 
@@ -39,6 +40,13 @@ object SmartSourceRanker {
                 stream.audioState == AudioVerificationState.UNVERIFIED -> {
                     score += 8.0
                 }
+            }
+            val isMultiAudio = stream.languages.size > 1 ||
+                stream.title.contains("multi", ignoreCase = true) ||
+                stream.title.contains("dual", ignoreCase = true)
+            if (stream.hasTamilAudio && isMultiAudio) {
+                score += 6.0
+                reasons.add("Multi-audio Tamil")
             }
         }
 
@@ -87,12 +95,42 @@ object SmartSourceRanker {
             }
         }
 
-        if (stream.healthStatus == "dead" || stream.healthStatus == "html" || stream.healthStatus == "invalid_content") {
-            score -= 80.0
-            reasons.add("Unreachable")
-        } else if (stream.healthStatus == "ok") {
-            score += 8.0
-            reasons.add("Verified live")
+        val healthState = stream.healthReport?.state
+        when {
+            healthState == StreamHealthState.UNAVAILABLE ||
+                healthState == StreamHealthState.UNSUPPORTED ||
+                stream.healthStatus == "dead" ||
+                stream.healthStatus == "html" ||
+                stream.healthStatus == "invalid_content" -> {
+                score -= 80.0
+                reasons.add("Unreachable")
+            }
+            healthState == StreamHealthState.EXCELLENT ||
+                healthState == StreamHealthState.READY_TO_BUFFER -> {
+                score += 14.0
+                reasons.add("Ready")
+            }
+            healthState == StreamHealthState.AVAILABLE ||
+                healthState == StreamHealthState.PEERS_CONNECTED ||
+                healthState == StreamHealthState.METADATA_VERIFIED ||
+                stream.healthStatus == "ok" -> {
+                score += 8.0
+                reasons.add("Verified live")
+            }
+            healthState == StreamHealthState.P2P_AVAILABLE ||
+                healthState == StreamHealthState.BUFFERING -> {
+                score += 4.0
+                reasons.add("P2P ready")
+            }
+            healthState == StreamHealthState.SLOW -> {
+                score += 2.0
+                reasons.add("Slow response")
+            }
+            healthState == StreamHealthState.UNSTABLE ||
+                healthState == StreamHealthState.STALLED -> {
+                score -= 6.0
+                reasons.add("Unstable")
+            }
         }
 
         if (stream.isTorrent && !stream.isCached) {
@@ -141,7 +179,9 @@ object SmartSourceRanker {
 
         // Only award Best Match to a single healthy playable/torrent stream with a genuine score.
         val bestCandidateId = sorted.firstOrNull {
-            it.healthStatus != "dead" &&
+            it.healthReport?.state != StreamHealthState.UNAVAILABLE &&
+                it.healthReport?.state != StreamHealthState.UNSUPPORTED &&
+                it.healthStatus != "dead" &&
                 it.healthStatus != "html" &&
                 it.healthStatus != "invalid_content" &&
                 it.smartScore >= 10.0

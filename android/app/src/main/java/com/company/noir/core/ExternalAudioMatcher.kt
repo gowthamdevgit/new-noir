@@ -16,6 +16,8 @@ data class DetectedAudioTrackInfo(
     val isEmbedded: Boolean = false,
     val isExternalStream: Boolean = false,
     val isLocalFile: Boolean = false,
+    val isSupported: Boolean = true,
+    val shortFormatBadge: String? = null,
     val sourceStreamId: String? = null
 )
 
@@ -86,11 +88,57 @@ object ExternalAudioMatcher {
         }
     }
 
+    fun buildCompactFormatBadge(mimeType: String?, codecs: String?, channelCount: Int): String? {
+        val mime = mimeType?.lowercase(Locale.US).orEmpty()
+        val codecStr = codecs?.lowercase(Locale.US).orEmpty()
+        val shortCodec = when {
+            mime == "audio/eac3-joc" || codecStr.contains("ec+3") || codecStr.contains("joc") -> "Dolby Atmos"
+            mime == "audio/eac3" || codecStr.startsWith("ec-3") -> "EAC3"
+            mime == "audio/ac3" || codecStr.startsWith("ac-3") -> "Dolby"
+            mime == "audio/mp4a-latm" || mime == "audio/aac" || codecStr.startsWith("mp4a") -> "AAC"
+            mime == "audio/opus" || codecStr.contains("opus") -> "Opus"
+            mime == "audio/flac" || codecStr.contains("flac") -> "FLAC"
+            mime.startsWith("audio/vnd.dts") || codecStr.startsWith("dts") -> "DTS"
+            mime == "audio/true-hd" || codecStr.contains("mlpa") -> "TrueHD"
+            mime == "audio/mpeg" || mime == "audio/mp3" -> "MP3"
+            mime == "audio/vorbis" -> "Vorbis"
+            mime.isNotBlank() -> mime.substringAfter('/').uppercase(Locale.US)
+            else -> null
+        }
+        val channels = when (channelCount) {
+            1 -> "1.0"
+            2 -> "2.0"
+            6 -> "5.1"
+            8 -> "7.1"
+            else -> if (channelCount > 0) "${channelCount}ch" else null
+        }
+        return listOfNotNull(shortCodec, channels).joinToString(" ").takeIf { it.isNotBlank() }
+    }
+
     fun languageDisplayName(codeOrLabel: String?): String {
         val clean = codeOrLabel?.trim().orEmpty()
         if (clean.isEmpty()) return "Unknown"
         if (isTamilMetadata(clean)) return "Tamil"
-        return when (clean.lowercase(Locale.US)) {
+        val normalized = clean.lowercase(Locale.US)
+        val primarySubtag = normalized.substringBefore('-').substringBefore('_')
+        val mapped = mapLanguageToken(normalized) ?: mapLanguageToken(primarySubtag)
+        if (mapped != null) return mapped
+
+        if (clean.length in 2..3 && clean.all { it.isLetter() }) {
+            val localeName = runCatching {
+                Locale.forLanguageTag(primarySubtag).getDisplayLanguage(Locale.ENGLISH)
+            }.getOrNull().orEmpty()
+            if (localeName.isNotBlank() && !localeName.equals(primarySubtag, ignoreCase = true) && !localeName.equals("und", true)) {
+                return localeName.replaceFirstChar { it.uppercase(Locale.US) }
+            }
+            return "Unknown"
+        }
+
+        return clean.replaceFirstChar { it.uppercase(Locale.US) }
+    }
+
+    private fun mapLanguageToken(token: String): String? {
+        return when (token) {
             "en", "eng", "english" -> "English"
             "ta", "tam", "tamil" -> "Tamil"
             "te", "tel", "telugu" -> "Telugu"
@@ -101,9 +149,43 @@ object ExternalAudioMatcher {
             "ko", "kor", "korean" -> "Korean"
             "es", "spa", "spanish" -> "Spanish"
             "fr", "fra", "fre", "french" -> "French"
-            "und" -> "Undetermined"
-            else -> clean.replaceFirstChar { it.uppercase(Locale.US) }
+            "de", "deu", "ger", "german" -> "German"
+            "it", "ita", "italian" -> "Italian"
+            "pt", "por", "portuguese" -> "Portuguese"
+            "zh", "zho", "chi", "chinese" -> "Chinese"
+            "ar", "ara", "arabic" -> "Arabic"
+            "ru", "rus", "russian" -> "Russian"
+            "und", "unk", "unknown", "mul" -> "Unknown"
+            else -> null
         }
+    }
+
+    fun preferredLanguageCodes(languageName: String): List<String> {
+        return when (languageName.trim().lowercase(Locale.US)) {
+            "tamil", "ta", "tam" -> listOf("ta", "tam", "ta-in", "tamil")
+            "telugu", "te", "tel" -> listOf("te", "tel", "te-in", "telugu")
+            "malayalam", "ml", "mal" -> listOf("ml", "mal", "ml-in", "malayalam")
+            "hindi", "hi", "hin" -> listOf("hi", "hin", "hi-in", "hindi")
+            "kannada", "kn", "kan" -> listOf("kn", "kan", "kn-in", "kannada")
+            "english", "en", "eng" -> listOf("en", "eng", "en-us", "en-gb", "english")
+            "japanese", "ja", "jpn" -> listOf("ja", "jpn", "ja-jp", "japanese")
+            "korean", "ko", "kor" -> listOf("ko", "kor", "ko-kr", "korean")
+            "spanish", "es", "spa" -> listOf("es", "spa", "spanish")
+            "french", "fr", "fra", "fre" -> listOf("fr", "fra", "fre", "french")
+            else -> listOf(languageName.trim().lowercase(Locale.US).take(2), languageName.trim().lowercase(Locale.US))
+                .filter { it.isNotBlank() }
+                .distinct()
+        }
+    }
+
+    fun matchesPreferredLanguage(info: DetectedAudioTrackInfo, preferredLanguage: String): Boolean {
+        val target = languageDisplayName(preferredLanguage)
+        if (target == "Unknown") return false
+        if (info.languageName.equals(target, ignoreCase = true)) return true
+        val codes = preferredLanguageCodes(target).toSet()
+        val rawCode = info.languageCode?.lowercase(Locale.US)?.substringBefore('-')?.substringBefore('_')
+        if (rawCode != null && rawCode in codes) return true
+        return info.label.contains(target, ignoreCase = true)
     }
 
     fun canUseAsExternalAudioStream(stream: StreamSource, currentVideoId: String?): Boolean {

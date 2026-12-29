@@ -30,6 +30,19 @@ object Ranking {
     private val AUDIO_DD = Regex("""\b(ac3|dd5\.?1|dd2\.?0)\b""", RegexOption.IGNORE_CASE)
     private val AUDIO_AAC = Regex("""\baac\b""", RegexOption.IGNORE_CASE)
     private val AUDIO_OPUS = Regex("""\bopus\b""", RegexOption.IGNORE_CASE)
+    private val AUDIO_CHANNELS = Regex("""\b(7\.1|5\.1|2\.1|2\.0|1\.0)\b""", RegexOption.IGNORE_CASE)
+    private val KNOWN_LANGUAGE_PATTERNS = listOf(
+        "Tamil" to Regex("""\b(tamil|tam|தமிழ்)\b""", RegexOption.IGNORE_CASE),
+        "Telugu" to Regex("""\b(telugu|tel)\b""", RegexOption.IGNORE_CASE),
+        "Malayalam" to Regex("""\b(malayalam|mal)\b""", RegexOption.IGNORE_CASE),
+        "Hindi" to Regex("""\b(hindi|hin)\b""", RegexOption.IGNORE_CASE),
+        "Kannada" to Regex("""\b(kannada|kan)\b""", RegexOption.IGNORE_CASE),
+        "English" to Regex("""\b(english|eng)\b""", RegexOption.IGNORE_CASE),
+        "Japanese" to Regex("""\b(japanese|jpn)\b""", RegexOption.IGNORE_CASE),
+        "Korean" to Regex("""\b(korean|kor)\b""", RegexOption.IGNORE_CASE),
+        "Spanish" to Regex("""\b(spanish|spa)\b""", RegexOption.IGNORE_CASE),
+        "French" to Regex("""\b(french|fra|fre)\b""", RegexOption.IGNORE_CASE)
+    )
 
     fun parseResolutionHeight(text: String): Int {
         if (text.isBlank()) return 0
@@ -79,6 +92,18 @@ object Ranking {
             AUDIO_OPUS.containsMatchIn(text) -> "Opus"
             else -> null
         }
+    }
+
+    fun parseAudioChannels(text: String): String? {
+        if (text.isBlank()) return null
+        return AUDIO_CHANNELS.find(text)?.value
+    }
+
+    fun parseAudioLanguages(text: String): List<String> {
+        if (text.isBlank()) return emptyList()
+        return KNOWN_LANGUAGE_PATTERNS.mapNotNull { (name, regex) ->
+            if (regex.containsMatchIn(text)) name else null
+        }.distinct()
     }
 
     fun parseSizeBytes(text: String): Long? {

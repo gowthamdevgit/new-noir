@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimal spider emblem + stylized N + play triangle within 66dp safe zone -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,28c-1.8,0 -3.2,2.2 -3.2,5.0c0,2.8 1.4,5.0 3.2,5.0s3.2,-2.2 3.2,-5.0C57.2,30.2 55.8,28 54,28z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37,39h8.2l16.6,25.5V39H70v32h-8.2L45.2,45.5V71H37V39z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M62,53l10,6l-10,6V53z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M43,75h22v2.4H43z" />
+</vector>

@@ -11,13 +11,11 @@ import kotlin.math.min
 
 /**
  * Single-clock PCM delay line for positive audio offsets (0..5000 ms).
- * Allows delaying audio relative to video without running a second ExoPlayer instance.
+ * Allows delaying audio relative to video dynamically without recreating or restarting ExoPlayer.
  *
- * Negative offsets (audio earlier than video) are handled at the MediaSource timeline level
- * via ClippingMediaSource in [NoirMediaSourceFactory].
- *
- * Note: Encoded bitstream passthrough (e.g., raw AC3/EAC3/DTS offload) bypasses PCM audio
- * processors on Android hardware sinks; when PCM output is used, delay is sample-accurate.
+ * Keeps [isActive] true whenever configured so slider adjustments from 0 ms -> >0 ms take
+ * effect immediately inside [androidx.media3.exoplayer.audio.DefaultAudioSink] without
+ * requiring an AudioSink pipeline flush. Supports 16-bit, 24-bit, 32-bit, and float PCM.
  */
 @OptIn(UnstableApi::class)
 class AudioDelayProcessor : BaseAudioProcessor() {
@@ -46,9 +44,11 @@ class AudioDelayProcessor : BaseAudioProcessor() {
     fun getDelayMs(): Long = requestedDelayMs
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
-            inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT
-        ) {
+        val supported = inputAudioFormat.encoding == C.ENCODING_PCM_16BIT ||
+            inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT ||
+            inputAudioFormat.encoding == C.ENCODING_PCM_24BIT ||
+            inputAudioFormat.encoding == C.ENCODING_PCM_32BIT
+        if (!supported) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
         bytesPerFrame = inputAudioFormat.bytesPerFrame.coerceAtLeast(1)
@@ -60,16 +60,17 @@ class AudioDelayProcessor : BaseAudioProcessor() {
     }
 
     override fun isActive(): Boolean {
-        return super.isActive() && requestedDelayMs > 0L
+        // Keep active whenever configured so changing 0ms <-> >0ms never stalls until flush.
+        return super.isActive()
     }
 
     @Synchronized
     private fun recomputeBufferLocked() {
         val targetFrames = ((activeSampleRate.toLong() * requestedDelayMs) / 1000L).toInt().coerceAtLeast(0)
-        val newDelayBytes = (targetFrames * bytesPerFrame).coerceAtMost(MAX_BUFFER_BYTES)
+        val rawBytes = targetFrames * bytesPerFrame
+        val newDelayBytes = (rawBytes - (rawBytes % bytesPerFrame)).coerceAtMost(MAX_BUFFER_BYTES)
         activeDelayBytes = newDelayBytes
-        if (newDelayBytes == 0) {
-            ringBuffer = ByteArray(0)
+        if (newDelayBytes <= 0) {
             readPos = 0
             writePos = 0
             bufferedBytes = 0
@@ -101,7 +102,7 @@ class AudioDelayProcessor : BaseAudioProcessor() {
         var bytesLeft = remaining
         val capacity = ringBuffer.size
 
-        // Output silence until the delay line fills to target delayBytes.
+        // Emit silence frames cleanly until the delay ring reaches target delayBytes.
         while (bytesLeft > 0) {
             if (bufferedBytes < delayBytes) {
                 val needed = min(bytesLeft, delayBytes - bufferedBytes)
@@ -141,7 +142,7 @@ class AudioDelayProcessor : BaseAudioProcessor() {
 
     companion object {
         const val MAX_DELAY_MS = 5_000L
-        private const val MAX_BUFFER_BYTES = 4_000_000 // ~5s of 48kHz 8ch 16-bit PCM cap
+        private const val MAX_BUFFER_BYTES = 12_000_000 // ~5s @ 48kHz 8ch float
         private const val EXTRA_HEADROOM_BYTES = 65_536
     }
 }

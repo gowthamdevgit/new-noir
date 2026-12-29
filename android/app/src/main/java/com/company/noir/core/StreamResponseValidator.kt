@@ -139,17 +139,17 @@ object StreamResponseValidator {
     )
 
     private val CONFIG_MESSAGE_REGEX = Regex(
-        """\b(configure\s+(?:your\s+|this\s+|the\s+)?add-?on|addon\s+not\s+configured|not\s+configured|reconfigure|please\s+configure|missing\s+configuration|invalid\s+configuration|rate[\s_-]?limit(?:ed|\s+exceeded)?|too\s+many\s+requests|quota\s+exceeded|invalid\s+(?:id|imdb|manifest|url)|unsupported\s+(?:type|id|content|media)|bad\s+request|setup\s+required|manifest\s+(?:error|invalid|outdated)|no\s+debrid\s+configured|select\s+a\s+provider|enable\s+at\s+least\s+one)\b""",
+        """\b(configure\s+(?:your\s+|this\s+|the\s+)?add-?on|addon\s+not\s+configured|not\s+configured|reconfigure|please\s+configure|config(?:uration)?\s+(?:required|needed|missing)|missing\s+configuration|invalid\s+configuration|rate[\s_-]?limit(?:ed|\s+exceeded)?|too\s+many\s+requests|quota\s+exceeded|invalid\s+(?:id|imdb|manifest|url)|unsupported\s+(?:type|id|content|media)|bad\s+request|setup\s+required|manifest\s+(?:error|invalid|outdated)|no\s+debrid\s+configured|select\s+a\s+provider|enable\s+at\s+least\s+one)\b""",
         RegexOption.IGNORE_CASE
     )
 
     private val PROMO_MESSAGE_REGEX = Regex(
-        """\b(donate|donation(?:s)?\s+(?:needed|welcome|required)?|support\s+us|buy\s+me\s+a\s+coffee|ko-?fi|patreon|paypal|sponsor(?:ed|ship)?|join\s+(?:our|the)\s+discord|discord\s+server|discord\.gg|telegram\s+(?:group|channel)|follow\s+us\s+on|subscribe\s+to\s+our|tip\s+jar|keep\s+this\s+addon\s+alive|help\s+pay\s+for\s+servers|server\s+costs|fundraiser|ad[\s_-]?supported)\b""",
+        """\b(donate|donation(?:s)?\s+(?:needed|welcome|required)?|support\s+us|buy\s+me\s+a\s+coffee|ko-?fi|patreon|paypal|sponsor(?:ed|ship)?|join\s+(?:our|the)?\s*discord|discord\s+server|discord\.gg|telegram\s+(?:group|channel)|follow\s+us\s+on|subscribe\s+to\s+our|tip\s+jar|keep\s+this\s+addon\s+alive|help\s+pay\s+for\s+servers|server\s+costs|fundraiser|ad[\s_-]?supported|promotional\s+advertisement|advertisement)\b""",
         RegexOption.IGNORE_CASE
     )
 
     private val ANNOUNCEMENT_MESSAGE_REGEX = Regex(
-        """\b(please\s+reinstall|reinstall\s+(?:the\s+|this\s+)?add-?on|update\s+(?:the\s+|this\s+)?add-?on|new\s+version\s+available|addon\s+(?:has\s+moved|deprecated|discontinued|shutting\s+down|retired|offline|maintenance)|scheduled\s+maintenance|temporarily\s+unavailable|service\s+unavailable|important\s+(?:notice|announcement|update)|announcement|deprecated|moved\s+to\s+a\s+new|migrated\s+to|old\s+version|outdated\s+addon|version\s+no\s+longer\s+supported)\b""",
+        """\b(please\s+reinstall|reinstall\s+(?:the\s+|this\s+)?add-?on|update\s+(?:the\s+|this\s+)?add-?on|new\s+version\s+available|addon\s+(?:has\s+moved|deprecated|discontinued|shutting\s+down|retired|offline|maintenance)|scheduled\s+maintenance|temporarily\s+unavailable|service\s+unavailable|important\s+(?:notice|announcement|update)|announcement|external\s+website|deprecated|moved\s+to\s+a\s+new|migrated\s+to|old\s+version|outdated\s+addon|version\s+no\s+longer\s+supported)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -745,6 +745,91 @@ object StreamResponseValidator {
         return ContentProbeAssessment(false, "dead", "Unexpected HTTP $httpStatus")
     }
 
+    data class ManifestInspection(
+        val isValid: Boolean,
+        val isMasterPlaylist: Boolean = false,
+        val sampleChildOrSegmentUrl: String? = null,
+        val reason: String
+    )
+
+    fun assessHlsManifest(manifestText: String, baseUrl: String): ManifestInspection {
+        val trimmed = manifestText.trim()
+        if (trimmed.isEmpty() || HTML_SNIPPET_REGEX.containsMatchIn(trimmed)) {
+            return ManifestInspection(isValid = false, reason = "Returned HTML or empty response instead of HLS playlist")
+        }
+        if (!trimmed.startsWith("#EXTM3U")) {
+            return ManifestInspection(isValid = false, reason = "Missing #EXTM3U header")
+        }
+        val lines = trimmed.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        var isMaster = false
+        var expectUri = false
+        var firstUri: String? = null
+        for (line in lines) {
+            if (line.startsWith("#EXT-X-STREAM-INF")) {
+                isMaster = true
+                expectUri = true
+                continue
+            }
+            if (line.startsWith("#EXTINF")) {
+                expectUri = true
+                continue
+            }
+            if (line.startsWith("#EXT-X-MAP:")) {
+                val uriMatch = Regex("""URI="([^"]+)"""").find(line)?.groupValues?.getOrNull(1)
+                if (!uriMatch.isNullOrBlank() && firstUri == null) {
+                    firstUri = resolveRelativeUrl(baseUrl, uriMatch)
+                }
+                continue
+            }
+            if (expectUri && !line.startsWith("#")) {
+                firstUri = resolveRelativeUrl(baseUrl, line)
+                break
+            }
+        }
+        if (firstUri == null && !lines.any { it.startsWith("#EXTINF") || it.startsWith("#EXT-X-STREAM-INF") }) {
+            return ManifestInspection(isValid = false, reason = "HLS playlist contains no media segments or variants")
+        }
+        return ManifestInspection(
+            isValid = true,
+            isMasterPlaylist = isMaster,
+            sampleChildOrSegmentUrl = firstUri,
+            reason = if (isMaster) "Valid HLS master playlist" else "Valid HLS media playlist"
+        )
+    }
+
+    fun assessDashManifest(manifestText: String, baseUrl: String): ManifestInspection {
+        val trimmed = manifestText.trim()
+        if (trimmed.isEmpty() || HTML_SNIPPET_REGEX.containsMatchIn(trimmed)) {
+            return ManifestInspection(isValid = false, reason = "Returned HTML or empty response instead of DASH MPD")
+        }
+        if (!trimmed.contains("<MPD", ignoreCase = true)) {
+            return ManifestInspection(isValid = false, reason = "Missing <MPD> root element")
+        }
+        val hasStructure = trimmed.contains("<Period", ignoreCase = true) ||
+            trimmed.contains("<AdaptationSet", ignoreCase = true) ||
+            trimmed.contains("<Representation", ignoreCase = true)
+        if (!hasStructure) {
+            return ManifestInspection(isValid = false, reason = "DASH MPD lacks Period/Representation nodes")
+        }
+        val baseUrlNode = Regex("""<BaseURL[^>]*>([^<]+)</BaseURL>""", RegexOption.IGNORE_CASE)
+            .find(trimmed)?.groupValues?.getOrNull(1)?.trim()
+        val initAttr = Regex("""initialization="([^"$]+)"""", RegexOption.IGNORE_CASE)
+            .find(trimmed)?.groupValues?.getOrNull(1)?.trim()
+        val sample = (baseUrlNode ?: initAttr)?.let { resolveRelativeUrl(baseUrl, it) }
+        return ManifestInspection(
+            isValid = true,
+            sampleChildOrSegmentUrl = sample,
+            reason = "Valid DASH MPD manifest"
+        )
+    }
+
+    private fun resolveRelativeUrl(baseUrl: String, candidate: String): String? {
+        return runCatching {
+            val resolved = URI(baseUrl).resolve(candidate).toString()
+            resolved.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+        }.getOrNull()
+    }
+
     fun classifyNoticeText(text: String, url: String?): StreamEntryCategory? {
         val sample = listOf(text, url.orEmpty()).filter { it.isNotBlank() }.joinToString(" ")
         if (sample.isBlank()) return null
@@ -861,6 +946,8 @@ object StreamResponseValidator {
             codec = Ranking.parseCodec(metadataText),
             hdrTag = Ranking.parseHdrTag(metadataText),
             audioCodec = Ranking.parseAudioCodec(metadataText),
+            audioChannels = Ranking.parseAudioChannels(metadataText),
+            languages = Ranking.parseAudioLanguages(metadataText),
             hasTamilAudio = detection.hasTamil,
             tamilConfidence = detection.confidence,
             audioState = detection.state,
@@ -872,6 +959,7 @@ object StreamResponseValidator {
             isExternalOnly = false,
             isTorrent = isTorrent,
             headers = payload.headers,
+            trackerUrls = payload.sources,
             validationReasons = outcome.reasons
         )
     }

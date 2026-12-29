@@ -32,13 +32,23 @@ enum class VideoColorPreset(val label: String) {
 }
 
 @Serializable
+enum class SmartAudioMergeMode(val label: String, val subtitle: String) {
+    AUTOMATIC("Automatic — Recommended", "Auto-selects streaming, progressive extraction, or ready cache"),
+    DIRECT_STREAM("Stream Audio Directly", "Best for HLS/DASH audio renditions or direct audio URLs"),
+    PROGRESSIVE_EXTRACT("Extract and Cache Audio", "Demuxes audio-only into temporary cache during playback"),
+    DOWNLOAD_AUDIO_ONLY("Download Audio Only", "Prepares & stores full extracted audio track offline"),
+    LOCAL_FILE("Select Local Audio", "Load M4A, AAC, AC3, EAC3, MP3, Opus, FLAC, WAV from storage")
+}
+
+@Serializable
 data class SubtitleStyle(
     val fontSizeSp: Float = 18f,
     val textColorHex: String = "#FFFFFF",
     val backgroundOpacity: Float = 0.55f,
     val edgeShadow: Boolean = true,
     val bottomPaddingDp: Int = 36,
-    val bold: Boolean = false
+    val bold: Boolean = false,
+    val syncOffsetMs: Long = 0L
 )
 
 @Serializable
@@ -136,11 +146,65 @@ data class AppSettings(
     val syncSearchHistory: Boolean = true,
     val syncAudioMappings: Boolean = true,
     val syncSettings: Boolean = true,
+    val firestoreDatabaseId: String = "default",
+    val firebaseEmulatorEnabled: Boolean = false,
+    val firebaseEmulatorHost: String = "10.0.2.2",
+    val firebaseAuthEmulatorPort: Int = 9099,
+    val firestoreEmulatorPort: Int = 8080,
     val tmdbApiKey: String = "",
     val mdblistApiKey: String = "",
     val openSubtitlesApiKey: String = "",
+    val favoriteOttProviderIds: List<Int> = emptyList(),
+    val preferredWatchRegion: String = "IN",
+    val audioCacheMaxBytes: Long = 512L * 1024L * 1024L,
+    val audioCacheAutoCleanup: Boolean = true,
+    val preferredSmartAudioMode: SmartAudioMergeMode = SmartAudioMergeMode.AUTOMATIC,
     val homeSections: List<HomeSectionConfig> = defaultHomeSections()
 )
+
+enum class OttContentTypeFilter(val label: String) {
+    ALL("All"),
+    MOVIES("Movies"),
+    SERIES("TV Series"),
+    ANIME("Anime")
+}
+
+enum class OttYearPreset(val label: String) {
+    ANY("Any Year"),
+    CURRENT_YEAR("Current Year"),
+    PREVIOUS_YEAR("Previous Year"),
+    LAST_5_YEARS("Last 5 Years"),
+    CUSTOM("Custom Year Range")
+}
+
+enum class OttSortBy(val label: String, val movieSortParam: String, val tvSortParam: String) {
+    LATEST_RELEASED("Latest Released", "primary_release_date.desc", "first_air_date.desc"),
+    MOST_POPULAR("Most Popular", "popularity.desc", "popularity.desc"),
+    HIGHEST_IMDB("Highest IMDb Rating", "vote_average.desc", "vote_average.desc"),
+    HIGHEST_TMDB("Highest TMDB Rating", "vote_average.desc", "vote_average.desc"),
+    MOST_VOTED("Most Voted", "vote_count.desc", "vote_count.desc"),
+    ALPHABETICAL("Alphabetical", "title.asc", "name.asc")
+}
+
+data class OttFilterState(
+    val contentType: OttContentTypeFilter = OttContentTypeFilter.ALL,
+    val languages: Set<String> = emptySet(),
+    val yearPreset: OttYearPreset = OttYearPreset.ANY,
+    val customYearFrom: Int? = null,
+    val customYearTo: Int? = null,
+    val minRating: Float? = null,
+    val sortBy: OttSortBy = OttSortBy.MOST_POPULAR,
+    val genreIds: Set<Int> = emptySet(),
+    val monetizations: Set<OttMonetizationType> = setOf(OttMonetizationType.FLATRATE)
+) {
+    val activeFilterCount: Int
+        get() = (if (contentType != OttContentTypeFilter.ALL) 1 else 0) +
+            languages.size +
+            (if (yearPreset != OttYearPreset.ANY) 1 else 0) +
+            (if (minRating != null) 1 else 0) +
+            genreIds.size +
+            (if (monetizations != setOf(OttMonetizationType.FLATRATE)) 1 else 0)
+}
 
 @Serializable
 data class GestureSettings(
@@ -169,6 +233,7 @@ data class UserProfile(
     val name: String = "Guest",
     val avatarColorHex: String = "#FF334B",
     val avatarInitials: String = "N",
+    val avatarUrl: String? = null,
     val isKids: Boolean = false,
     val preferredLanguage: String = "Tamil",
     val pinHash: String? = null,
@@ -267,10 +332,36 @@ data class AppRemoteConfig(
 
 @Serializable
 data class SyncStatusSummary(
-    val state: String = "idle", // idle, syncing, synced, offline, error
+    val state: String = "idle", // idle, syncing, synced, verification_required, setup_needed, offline, error
     val lastSyncedEpochMs: Long = 0L,
     val pendingOperations: Int = 0,
     val lastError: String? = null,
     val estimatedDailyReads: Int = 0,
-    val estimatedDailyWrites: Int = 0
+    val estimatedDailyWrites: Int = 0,
+    val databaseId: String = "default"
 )
+
+data class FirebaseConnectionDiagnostics(
+    val isAppConfigured: Boolean = false,
+    val projectId: String? = null,
+    val databaseId: String = "default",
+    val hasWebClientId: Boolean = false,
+    val isEmulatorActive: Boolean = false,
+    val emulatorHost: String? = null,
+    val isSignedIn: Boolean = false,
+    val isEmailVerified: Boolean = false,
+    val authProvider: String? = null,
+    val statusText: String = "Setup needed",
+    val detailText: String = "Add google-services.json or connect Firebase Emulator"
+)
+
+data class GuestMigrationPromptState(
+    val uid: String,
+    val watchlistCount: Int = 0,
+    val favoritesCount: Int = 0,
+    val continueWatchingCount: Int = 0,
+    val customExtensionsCount: Int = 0
+) {
+    val totalCount: Int
+        get() = watchlistCount + favoritesCount + continueWatchingCount + customExtensionsCount
+}

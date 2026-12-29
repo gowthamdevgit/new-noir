@@ -6,8 +6,11 @@ import com.company.noir.core.AudioSyncConfig
 import com.company.noir.core.BuiltinExtensions
 import com.company.noir.core.HistoryKeyBuilder
 import com.company.noir.core.NoirLogger
+import com.company.noir.core.OttCatalogService
 import com.company.noir.core.Ranking
+import com.company.noir.core.StreamHealthChecker
 import com.company.noir.core.SyncAnchorPoint
+import com.company.noir.core.TorrentHealthChecker
 import com.company.noir.data.local.AudioSyncConfigEntity
 import com.company.noir.data.local.ExtensionEntity
 import com.company.noir.data.local.LibraryItemEntity
@@ -35,10 +38,15 @@ import com.company.noir.data.model.SubtitleTrackInfo
 import com.company.noir.data.model.UserProfile
 import com.company.noir.data.model.WatchProgress
 import com.company.noir.data.remote.ApiClients
+import com.company.noir.data.remote.NoirHttpClient
+import com.company.noir.data.remote.TmdbClient
 import com.company.noir.data.remote.firebase.AuthManager
 import com.company.noir.data.remote.firebase.CloudSyncService
 import com.company.noir.data.remote.firebase.RemoteConfigManager
 import com.company.noir.data.remote.firebase.SyncHelpers
+import com.company.noir.player.AudioCacheManager
+import com.company.noir.player.AudioExtractionEngine
+import com.company.noir.player.TorrentEngine
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -64,11 +72,44 @@ class NoirRepository(
     context: Context,
     val db: NoirDatabase = NoirDatabase.getInstance(context),
     val prefs: NoirPreferencesDataStore = NoirPreferencesDataStore(context),
-    val api: ApiClients = ApiClients(),
+    val httpClient: NoirHttpClient = NoirHttpClient(),
+    val api: ApiClients = ApiClients(httpClient),
+    val tmdb: TmdbClient = TmdbClient(httpClient),
     val auth: AuthManager = AuthManager(context),
     val cloudSync: CloudSyncService = CloudSyncService(context),
     val remoteConfig: RemoteConfigManager = RemoteConfigManager(context)
 ) {
+    val streamHealthChecker = StreamHealthChecker(
+        probeDirect = { stream, allowLan -> httpClient.probeStreamDetailed(stream, allowLan) },
+        probeTorrent = { stream, allowLan ->
+            TorrentHealthChecker.checkTorrentHealth(stream, httpClient.probeOkHttp, allowLan)
+        }
+    )
+
+    val ottService = OttCatalogService(tmdb = tmdb, api = api)
+    val torrentEngine = TorrentEngine(context, httpClient.okHttp)
+    val audioCacheManager = AudioCacheManager(context)
+    val audioExtractionEngine = AudioExtractionEngine(
+        context = context,
+        cacheManager = audioCacheManager,
+        externalTorrentUrlResolver = { stream ->
+            // Only extract external audio over TorrentEngine when the primary session isn't already using P2P.
+            if (torrentEngine.telemetry.value.playbackSessionId > 0L &&
+                torrentEngine.telemetry.value.phase != com.company.noir.player.TorrentPrepPhase.IDLE
+            ) {
+                null
+            } else {
+                val res = torrentEngine.prepareAndStreamTorrent(
+                    playbackSessionId = System.currentTimeMillis(),
+                    stream = stream,
+                    targetSeason = null,
+                    targetEpisode = null,
+                    allowLan = prefs.settingsFlow.first().allowLanHosts
+                ) {}
+                res.getOrNull()?.localHttpUrl
+            }
+        }
+    )
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -175,7 +216,7 @@ class NoirRepository(
         db.extensionDao().upsert(ext.toEntity())
         val uid = auth.currentUser?.uid
         val settings = prefs.settingsFlow.first()
-        if (uid != null && settings.cloudSyncEnabled && settings.syncAddons) {
+        if (uid != null && auth.isUserVerified(auth.currentUser) && settings.cloudSyncEnabled && settings.syncAddons) {
             runCatching { cloudSync.pushExtension(uid, ext) }
         }
     }
@@ -188,7 +229,7 @@ class NoirRepository(
         db.extensionDao().deleteById(extId)
         val uid = auth.currentUser?.uid
         val settings = prefs.settingsFlow.first()
-        if (uid != null && settings.cloudSyncEnabled && settings.syncAddons) {
+        if (uid != null && auth.isUserVerified(auth.currentUser) && settings.cloudSyncEnabled && settings.syncAddons) {
             runCatching { cloudSync.deleteExtension(uid, extId) }
         }
     }
@@ -235,12 +276,12 @@ class NoirRepository(
             )
             val syncAllowed = (bucket == "favorites" && settings.syncFavorites) ||
                 (bucket == "watchlist" && settings.syncWatchlist)
-            if (uid != null && settings.cloudSyncEnabled && syncAllowed) {
+            if (uid != null && auth.isUserVerified(auth.currentUser) && settings.cloudSyncEnabled && syncAllowed) {
                 runCatching { cloudSync.pushLibraryItem(uid, profileId, bucket, item) }
             }
         } else {
             db.libraryDao().deleteByKey(key)
-            if (uid != null && settings.cloudSyncEnabled) {
+            if (uid != null && auth.isUserVerified(auth.currentUser) && settings.cloudSyncEnabled) {
                 runCatching { cloudSync.deleteLibraryItem(uid, profileId, bucket, item.id) }
             }
         }
@@ -282,8 +323,8 @@ class NoirRepository(
         )
         if (pushCloud) {
             val uid = auth.currentUser?.uid
-            if (uid != null && settings.cloudSyncEnabled && (settings.syncContinueWatching || settings.syncWatchHistory)) {
-                runCatching { cloudSync.pushWatchProgress(uid, profileId, normalized) }
+            if (uid != null && auth.isUserVerified(auth.currentUser) && settings.cloudSyncEnabled && (settings.syncContinueWatching || settings.syncWatchHistory)) {
+                runCatching { cloudSync.pushWatchProgress(uid, profileId, normalized, deviceId) }
             }
         }
     }
@@ -302,7 +343,7 @@ class NoirRepository(
         }
         NoirLogger.i(NoirLogger.TAG_HISTORY, "Removed Continue Watching key=$exactKey")
         val uid = auth.currentUser?.uid
-        if (uid != null) {
+        if (uid != null && auth.isUserVerified(auth.currentUser)) {
             val docKey = HistoryKeyBuilder.progressItemId(mediaId, season, episode)
             runCatching { cloudSync.deleteLibraryItem(uid, profileId, "continueWatching", docKey) }
         }
@@ -347,7 +388,7 @@ class NoirRepository(
         )
         val uid = auth.currentUser?.uid
         val settings = prefs.settingsFlow.first()
-        if (uid != null && settings.cloudSyncEnabled && settings.syncSearchHistory) {
+        if (uid != null && auth.isUserVerified(auth.currentUser) && settings.cloudSyncEnabled && settings.syncSearchHistory) {
             runCatching { cloudSync.pushSearchQuery(uid, profileId, clean) }
         }
     }
@@ -362,7 +403,8 @@ class NoirRepository(
         season: Int? = null,
         episode: Int? = null,
         videoSourceId: String? = null,
-        audioSourceId: String? = null
+        audioSourceId: String? = null,
+        audioTrackId: String? = null
     ) {
         val key = HistoryKeyBuilder.audioSyncCompositeKey(
             profileId = profileId,
@@ -370,7 +412,8 @@ class NoirRepository(
             season = season,
             episode = episode,
             videoSourceId = videoSourceId,
-            audioSourceId = audioSourceId
+            audioSourceId = audioSourceId,
+            audioTrackId = audioTrackId
         )
         db.audioSyncDao().upsert(
             AudioSyncConfigEntity(
@@ -387,8 +430,18 @@ class NoirRepository(
         NoirLogger.d(NoirLogger.TAG_AUDIO_SYNC, "Persisted sync key=$key offset=${config.audioOffsetMs}ms")
         val uid = auth.currentUser?.uid
         val settings = prefs.settingsFlow.first()
-        if (uid != null && settings.cloudSyncEnabled && settings.syncAudioMappings) {
-            runCatching { cloudSync.pushAudioMapping(uid, profileId, config) }
+        if (uid != null && auth.isUserVerified(auth.currentUser) && settings.cloudSyncEnabled && settings.syncAudioMappings) {
+            runCatching {
+                cloudSync.pushAudioMapping(
+                    uid = uid,
+                    profileId = profileId,
+                    config = config,
+                    source1ProviderId = videoSourceId ?: "primary",
+                    source2ProviderId = audioSourceId ?: "external",
+                    seasonNumber = season,
+                    episodeNumber = episode
+                )
+            }
         }
     }
 
@@ -398,9 +451,19 @@ class NoirRepository(
         season: Int? = null,
         episode: Int? = null,
         videoSourceId: String? = null,
-        audioSourceId: String? = null
+        audioSourceId: String? = null,
+        audioTrackId: String? = null
     ): AudioSyncConfig? {
         val exactKey = HistoryKeyBuilder.audioSyncCompositeKey(
+            profileId = profileId,
+            mediaId = mediaId,
+            season = season,
+            episode = episode,
+            videoSourceId = videoSourceId,
+            audioSourceId = audioSourceId,
+            audioTrackId = audioTrackId
+        )
+        val fallbackNoTrackKey = HistoryKeyBuilder.audioSyncCompositeKey(
             profileId = profileId,
             mediaId = mediaId,
             season = season,
@@ -409,6 +472,7 @@ class NoirRepository(
             audioSourceId = audioSourceId
         )
         val entity = db.audioSyncDao().getConfig(exactKey)
+            ?: db.audioSyncDao().getConfig(fallbackNoTrackKey)
             ?: db.audioSyncDao().getConfig(HistoryKeyBuilder.progressCompositeKey(profileId, mediaId, season, episode))
             ?: db.audioSyncDao().getConfig("$profileId:$mediaId")
             ?: return null
@@ -756,6 +820,220 @@ class NoirRepository(
 
     suspend fun setChannelFavorite(channelId: String, favorite: Boolean) {
         db.liveTvDao().setFavorite(channelId, favorite)
+    }
+
+    suspend fun pullCloudDataIntoLocal(uid: String, profileId: String): Boolean {
+        if (!cloudSync.isConfigured) return false
+        val snap = cloudSync.pullAllUserData(uid, profileId) ?: return false
+
+        if (snap.profiles.isNotEmpty()) {
+            val localProfiles = prefs.profilesFlow.first()
+            val localAvatarById = localProfiles.associate { it.id to it.avatarUrl }
+            val mergedProfiles = (snap.profiles + localProfiles)
+                .distinctBy { it.id }
+                .map { prof ->
+                    val preservedUrl = prof.avatarUrl ?: localAvatarById[prof.id]
+                    if (preservedUrl != null && prof.avatarUrl == null) prof.copy(avatarUrl = preservedUrl) else prof
+                }
+            prefs.saveProfiles(mergedProfiles)
+        }
+
+        // Merge watchlist & favorites preserving richer local payload if already cached
+        listOf("watchlist" to snap.watchlist, "favorites" to snap.favorites).forEach { (bucket, remoteItems) ->
+            if (remoteItems.isEmpty()) return@forEach
+            val existingByMediaId = db.libraryDao().getBucket(profileId, bucket).associateBy { it.mediaId }
+            val toUpsert = remoteItems.mapNotNull { remote ->
+                if (existingByMediaId.containsKey(remote.id)) null
+                else LibraryItemEntity(
+                    compositeKey = "$profileId:$bucket:${remote.id}",
+                    profileId = profileId,
+                    bucket = bucket,
+                    mediaId = remote.id,
+                    title = remote.title,
+                    type = remote.type.name,
+                    year = remote.year,
+                    posterUrl = remote.posterUrl,
+                    backdropUrl = remote.backdropUrl,
+                    rating = remote.primaryRating,
+                    isTamilNative = remote.isTamilNative,
+                    updatedAtEpochMs = System.currentTimeMillis(),
+                    payloadJson = json.encodeToString(remote)
+                )
+            }
+            if (toUpsert.isNotEmpty()) {
+                db.libraryDao().upsertAll(toUpsert)
+            }
+        }
+
+        // Merge watch progress via last-write-wins / further progress conflict resolver
+        val existingProgress = db.watchProgressDao().getAll(profileId)
+            .associateBy { HistoryKeyBuilder.progressCompositeKey(profileId, it.mediaId, it.season, it.episode) }
+        val resolvedProgress = (snap.continueWatching + snap.watchHistory).mapNotNull { remote ->
+            if (remote.lastWatchedEpochMs in 1L until lastHistoryClearEpochMs) return@mapNotNull null
+            val key = HistoryKeyBuilder.progressCompositeKey(profileId, remote.mediaId, remote.season, remote.episode)
+            val localModel = existingProgress[key]?.toModel()
+            val winner = if (localModel != null) SyncHelpers.resolvePlaybackConflict(localModel, remote) else remote
+            winner.toEntity(profileId)
+        }
+        if (resolvedProgress.isNotEmpty()) {
+            db.watchProgressDao().upsertAll(resolvedProgress)
+        }
+
+        snap.searchHistory.forEach { q ->
+            val clean = q.trim()
+            if (clean.isNotBlank()) {
+                db.searchHistoryDao().upsert(
+                    SearchHistoryEntity(
+                        compositeKey = "$profileId:${clean.lowercase()}",
+                        profileId = profileId,
+                        query = clean,
+                        timestampEpochMs = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+
+        if (snap.audioMappings.isNotEmpty()) {
+            val entities = snap.audioMappings.mapNotNull { cfg ->
+                val key = HistoryKeyBuilder.audioSyncCompositeKey(profileId, cfg.mediaId)
+                val existing = db.audioSyncDao().getConfig(key)
+                if (existing != null && existing.updatedAtEpochMs >= cfg.updatedAtEpochMs) null
+                else AudioSyncConfigEntity(
+                    compositeKey = key,
+                    profileId = profileId,
+                    mediaId = cfg.mediaId,
+                    audioOffsetMs = cfg.audioOffsetMs,
+                    playbackSpeedRatio = cfg.playbackSpeedRatio,
+                    languageLabel = cfg.languageLabel,
+                    anchorsJson = json.encodeToString(cfg.anchors),
+                    updatedAtEpochMs = cfg.updatedAtEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                )
+            }
+            if (entities.isNotEmpty()) db.audioSyncDao().upsertAll(entities)
+        }
+
+        if (snap.addons.isNotEmpty()) {
+            val localExts = db.extensionDao().getAll().mapNotNull {
+                runCatching { json.decodeFromString<ExtensionItem>(it.payloadJson) }.getOrNull()
+            }
+            val merged = SyncHelpers.dedupeByManifestUrl(localExts + snap.addons)
+            db.extensionDao().upsertAll(merged.map { it.toEntity() })
+        }
+
+        snap.preferencesPatch?.let { patch ->
+            prefs.updateSettings { current ->
+                current.copy(
+                    preferredAudioLanguage = patch.preferredAudioLanguage?.takeIf(String::isNotBlank) ?: current.preferredAudioLanguage,
+                    secondaryAudioLanguage = patch.secondaryAudioLanguage?.takeIf(String::isNotBlank) ?: current.secondaryAudioLanguage,
+                    preferredSubtitleLanguage = patch.preferredSubtitleLanguage?.takeIf(String::isNotBlank) ?: current.preferredSubtitleLanguage,
+                    defaultQuality = patch.preferredResolution?.takeIf(String::isNotBlank) ?: current.defaultQuality,
+                    defaultAspectRatio = patch.aspectRatioRaw?.let { SyncHelpers.fromBlueprintAspectRatio(it) } ?: current.defaultAspectRatio,
+                    accentHex = patch.accentColorHex?.let { SyncHelpers.sanitizeHexColorOrDefault(it, current.accentHex) } ?: current.accentHex,
+                    autoPlayNextEpisode = patch.autoNextEpisode ?: current.autoPlayNextEpisode,
+                    autoSelectBestStream = patch.autoStreamSelection ?: current.autoSelectBestStream,
+                    seekStepSeconds = patch.seekDurationSeconds ?: current.seekStepSeconds,
+                    cloudSyncEnabled = patch.syncCategories["cloudSyncEnabled"] ?: current.cloudSyncEnabled,
+                    syncOnWifiOnly = patch.syncCategories["syncOnWifiOnly"] ?: current.syncOnWifiOnly,
+                    syncWatchHistory = patch.syncCategories["syncWatchHistory"] ?: current.syncWatchHistory,
+                    syncContinueWatching = patch.syncCategories["syncContinueWatching"] ?: current.syncContinueWatching,
+                    syncFavorites = patch.syncCategories["syncFavorites"] ?: current.syncFavorites,
+                    syncWatchlist = patch.syncCategories["syncWatchlist"] ?: current.syncWatchlist,
+                    syncAddons = patch.syncCategories["syncAddons"] ?: current.syncAddons,
+                    syncSearchHistory = patch.syncCategories["syncSearchHistory"] ?: current.syncSearchHistory,
+                    syncAudioMappings = patch.syncCategories["syncAudioMappings"] ?: current.syncAudioMappings,
+                    syncSettings = patch.syncCategories["syncSettings"] ?: current.syncSettings
+                )
+            }
+        }
+        return true
+    }
+
+    suspend fun computeGuestMigrationPrompt(uid: String, profileId: String): com.company.noir.data.model.GuestMigrationPromptState? {
+        if (prefs.hasMigratedGuestForUid(uid)) return null
+        val watchlistCount = db.libraryDao().getBucket(profileId, "watchlist").size
+        val favoritesCount = db.libraryDao().getBucket(profileId, "favorites").size
+        val progressCount = db.watchProgressDao().getAll(profileId).size
+        val customExtensionsCount = db.extensionDao().getAll().count { !it.isBuiltIn }
+        if (!SyncHelpers.hasMigratableGuestData(watchlistCount, favoritesCount, progressCount, progressCount, customExtensionsCount)) {
+            return null
+        }
+        return com.company.noir.data.model.GuestMigrationPromptState(
+            uid = uid,
+            watchlistCount = watchlistCount,
+            favoritesCount = favoritesCount,
+            continueWatchingCount = progressCount,
+            customExtensionsCount = customExtensionsCount
+        )
+    }
+
+    suspend fun migrateGuestDataToCloud(uid: String, profileId: String) {
+        val user = auth.currentUser ?: return
+        if (!auth.isUserVerified(user)) return
+        val settings = prefs.settingsFlow.first()
+        val profiles = prefs.profilesFlow.first()
+        val activeProfile = profiles.find { it.id == profileId } ?: profiles.firstOrNull() ?: UserProfile()
+        val deviceId = prefs.getOrCreateDeviceId()
+
+        val snapUser = with(auth) { user.toSnapshot() }
+        cloudSync.ensureBootstrapDocs(
+            uid = uid,
+            email = user.email,
+            displayName = user.displayName,
+            authProvider = snapUser.authProvider,
+            photoUrl = snapUser.photoUrl,
+            activeProfile = activeProfile,
+            settings = settings
+        )
+        profiles.forEach { prof ->
+            cloudSync.upsertProfile(uid, prof, isDefault = prof.id == "default", settings = settings)
+        }
+        cloudSync.registerDevice(uid, deviceId)
+
+        if (settings.syncWatchlist) {
+            db.libraryDao().getBucket(profileId, "watchlist").forEach { row ->
+                runCatching { json.decodeFromString<MediaItem>(row.payloadJson) }.getOrNull()?.let {
+                    cloudSync.pushLibraryItem(uid, profileId, "watchlist", it)
+                }
+            }
+        }
+        if (settings.syncFavorites) {
+            db.libraryDao().getBucket(profileId, "favorites").forEach { row ->
+                runCatching { json.decodeFromString<MediaItem>(row.payloadJson) }.getOrNull()?.let {
+                    cloudSync.pushLibraryItem(uid, profileId, "favorites", it)
+                }
+            }
+        }
+        if (settings.syncContinueWatching || settings.syncWatchHistory) {
+            db.watchProgressDao().getAll(profileId).take(30).forEach { entity ->
+                cloudSync.pushWatchProgress(uid, profileId, entity.toModel(), deviceId)
+            }
+        }
+        if (settings.syncSearchHistory) {
+            db.searchHistoryDao().getRecent(profileId).take(15).forEach { entry ->
+                cloudSync.pushSearchQuery(uid, profileId, entry.query)
+            }
+        }
+        if (settings.syncAddons) {
+            db.extensionDao().getAll().filter { !it.isBuiltIn }.forEach { row ->
+                runCatching { json.decodeFromString<ExtensionItem>(row.payloadJson) }.getOrNull()?.let {
+                    cloudSync.pushExtension(uid, it)
+                }
+            }
+        }
+        if (settings.syncSettings) {
+            cloudSync.pushSettings(uid, profileId, settings)
+        }
+        cloudSync.upsertUserRoot(
+            uid = uid,
+            email = user.email,
+            displayName = user.displayName,
+            authProvider = auth.resolveAuthProvider(user),
+            lastProfileId = profileId,
+            cloudSyncEnabled = settings.cloudSyncEnabled,
+            migrationVersion = 1
+        )
+        prefs.markGuestMigratedForUid(uid)
+        prefs.setLastCloudSync(System.currentTimeMillis())
     }
 
     private fun ExtensionItem.toEntity(): ExtensionEntity = ExtensionEntity(

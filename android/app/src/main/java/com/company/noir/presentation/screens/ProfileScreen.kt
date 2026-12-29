@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.company.noir.presentation.components.BadgeTone
 import com.company.noir.presentation.components.MediaBadge
+import com.company.noir.presentation.components.NoirProfileAvatar
 import com.company.noir.presentation.components.NoirTopAppBar
 import com.company.noir.presentation.theme.LocalNoirAccent
 import com.company.noir.presentation.theme.LocalNoirAccentSoft
@@ -58,6 +59,7 @@ import com.company.noir.presentation.viewmodel.MainViewModel
 fun ProfileScreen(
     viewModel: MainViewModel,
     onOpenAuth: () -> Unit,
+    onOpenRegister: () -> Unit = onOpenAuth,
     onOpenProfiles: () -> Unit,
     onOpenCloudSync: () -> Unit,
     onOpenExtensions: () -> Unit,
@@ -65,6 +67,9 @@ fun ProfileScreen(
     onOpenSettings: () -> Unit
 ) {
     val user by viewModel.currentUser.collectAsState()
+    val authSnap by viewModel.authSnapshot.collectAsState()
+    val syncStatus by viewModel.syncStatus.collectAsState()
+    val isBusy by viewModel.isAuthBusy.collectAsState()
     val profiles by viewModel.profiles.collectAsState()
     val activeProfileId by viewModel.activeProfileId.collectAsState()
     val activeProfile = profiles.find { it.id == activeProfileId } ?: profiles.firstOrNull()
@@ -107,21 +112,13 @@ fun ProfileScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(parseHexColor(activeProfile?.avatarColorHex ?: "#FF334B"))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = activeProfile?.avatarInitials ?: "N",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = Color.White,
-                            maxLines = 1
-                        )
-                    }
+                    NoirProfileAvatar(
+                        photoUrl = authSnap?.photoUrl ?: activeProfile?.avatarUrl,
+                        initials = activeProfile?.avatarInitials ?: "N",
+                        colorHex = activeProfile?.avatarColorHex ?: "#FF334B",
+                        size = 54.dp,
+                        cornerRadius = 16.dp
+                    )
                     Spacer(Modifier.width(14.dp))
                     Column(
                         modifier = Modifier.weight(1f),
@@ -139,12 +136,24 @@ fun ProfileScreen(
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                             MediaBadge(
-                                text = if (user != null) "SYNCED" else "LOCAL",
-                                tone = if (user != null) BadgeTone.SUCCESS else BadgeTone.MUTED
+                                text = when {
+                                    authSnap == null -> "LOCAL"
+                                    !authSnap!!.isEmailVerified -> "VERIFY EMAIL"
+                                    else -> "SYNCED"
+                                },
+                                tone = when {
+                                    authSnap == null -> BadgeTone.MUTED
+                                    !authSnap!!.isEmailVerified -> BadgeTone.WARNING
+                                    else -> BadgeTone.SUCCESS
+                                }
                             )
                         }
                         Text(
-                            text = user?.email ?: "Local guest mode · Sign in to sync across devices",
+                            text = when {
+                                user == null -> "Local guest mode · Sign in to sync across devices"
+                                authSnap?.isEmailVerified == false -> "${user?.email ?: ""} · Verify email to enable cloud sync"
+                                else -> user?.email ?: "Connected to ${syncStatus.databaseId}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = NoirColors.TextSecondary,
                             maxLines = 2,
@@ -154,22 +163,52 @@ fun ProfileScreen(
                 }
 
                 if (user == null) {
-                    Button(
-                        onClick = onOpenAuth,
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "Sign In or Create Account",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Button(
+                            onClick = onOpenAuth,
+                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                        ) {
+                            Text(
+                                text = "Sign In",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = onOpenRegister,
+                            border = BorderStroke(1.dp, NoirColors.Border),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                        ) {
+                            Text(
+                                text = "Create Account",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
+                } else if (authSnap?.isEmailVerified == false) {
+                    EmailVerificationBannerCard(
+                        email = user?.email.orEmpty(),
+                        isBusy = isBusy,
+                        onCheckVerified = { viewModel.reloadAuthAndSync() },
+                        onResendVerification = { viewModel.resendVerificationEmail() },
+                        onContinueLimited = onOpenCloudSync
+                    )
                 }
             }
 

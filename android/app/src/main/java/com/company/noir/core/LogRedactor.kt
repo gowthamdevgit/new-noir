@@ -3,7 +3,7 @@ package com.company.noir.core
 object LogRedactor {
 
     private val SENSITIVE_QUERY_KEYS = Regex(
-        """([?&](?:api[_-]?key|apikey|token|access[_-]?token|auth|authorization|sig|signature|key|password|secret)=)[^&\s]+""",
+        """([?&](?:api[_-]?key|apikey|token|access[_-]?token|auth|authorization|sig|signature|key|password|secret|passkey|torrent_pass|authkey|pid)=)[^&\s]+""",
         RegexOption.IGNORE_CASE
     )
 
@@ -17,7 +17,12 @@ object LogRedactor {
     )
 
     private val MAGNET_TRACKER_PATTERN = Regex(
-        """(magnet:\?xt=urn:btih:[A-Fa-f0-9]{8})[A-Fa-f0-9]+[^\s]*""",
+        """(magnet:\?xt=urn:btih:[A-Za-z0-9]{8})[A-Za-z0-9]+[^\s]*""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val TRACKER_PASSKEY_PATH = Regex(
+        """(/(?:announce|scrape)/[A-Za-z0-9_\-]{8,}|/[A-Za-z0-9]{24,}/announce)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -25,6 +30,7 @@ object LogRedactor {
         if (url.isNullOrBlank()) return ""
         var out = url
         out = SENSITIVE_QUERY_KEYS.replace(out) { "${it.groupValues[1]}[REDACTED]" }
+        out = TRACKER_PASSKEY_PATH.replace(out, "/[REDACTED_PASSKEY]")
         out = BASE64_PATH_TOKEN.replace(out, "/[REDACTED]")
         out = MAGNET_TRACKER_PATTERN.replace(out) { "${it.groupValues[1]}..." }
         return out

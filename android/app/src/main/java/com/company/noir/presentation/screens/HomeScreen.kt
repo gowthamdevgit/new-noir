@@ -15,23 +15,41 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,15 +61,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,21 +86,31 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.company.noir.core.OttDiscoverSpec
 import com.company.noir.core.TimeFormatters
 import com.company.noir.data.model.MediaItem
+import com.company.noir.data.model.OttMonetizationType
+import com.company.noir.data.model.OttProviderInfo
+import com.company.noir.data.model.TmdbConnectionState
 import com.company.noir.data.model.WatchProgress
 import com.company.noir.presentation.components.CinematicHeroCarousel
 import com.company.noir.presentation.components.ContinueWatchingCard
+import com.company.noir.presentation.components.HomeOverlayHeader
 import com.company.noir.presentation.components.NoirEmptyState
 import com.company.noir.presentation.components.NoirErrorBanner
 import com.company.noir.presentation.components.NoirPosterCard
 import com.company.noir.presentation.components.NoirSectionHeader
-import com.company.noir.presentation.components.NoirWordmarkHeader
+import com.company.noir.presentation.components.OttPlatformLogoCard
 import com.company.noir.presentation.components.SkeletonHeroCard
+import com.company.noir.presentation.components.SkeletonOttPlatformRow
 import com.company.noir.presentation.components.SkeletonPosterRow
+import com.company.noir.presentation.components.Top10IndiaCard
 import com.company.noir.presentation.theme.LocalNoirAccent
 import com.company.noir.presentation.theme.NoirColors
+import com.company.noir.presentation.theme.noirTextFieldColors
 import com.company.noir.presentation.viewmodel.MainViewModel
+import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,19 +122,53 @@ fun HomeScreen(
     onOpenExplore: () -> Unit,
     onOpenLive: () -> Unit,
     onOpenExtensions: () -> Unit,
-    onOpenLibrary: () -> Unit
+    onOpenLibrary: () -> Unit,
+    onOpenOttProvider: (OttProviderInfo) -> Unit,
+    onOpenProfile: () -> Unit,
+    onOpenIntegrations: () -> Unit
 ) {
     val feed by viewModel.homeFeed.collectAsState()
     val continueWatching by viewModel.continueWatching.collectAsState()
     val watchlist by viewModel.watchlist.collectAsState()
+    val settings by viewModel.settings.collectAsState()
+    val profiles by viewModel.profiles.collectAsState()
+    val activeProfileId by viewModel.activeProfileId.collectAsState()
+    val authSnapshot by viewModel.authSnapshot.collectAsState()
+    val extensions by viewModel.extensions.collectAsState()
+    val tmdbStatus by viewModel.tmdbStatus.collectAsState()
+    val syncStatus by viewModel.syncStatus.collectAsState()
+    val sectionViewAll by viewModel.sectionViewAll.collectAsState()
+
     val watchlistIds = remember(watchlist) { watchlist.map { it.id }.toSet() }
+    val activeProfile = remember(profiles, activeProfileId) {
+        profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
+    }
+    val watchRegion = settings.preferredWatchRegion.ifBlank { "IN" }
+    val today = remember { LocalDate.now().toString() }
+    val defaultMon = remember { setOf(OttMonetizationType.FLATRATE, OttMonetizationType.FREE, OttMonetizationType.ADS) }
     val accent = LocalNoirAccent.current
+    val coroutineScope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val isHeaderScrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 140
+        }
+    }
 
     var showHeaderMenu by remember { mutableStateOf(false) }
     var showClearAllDialog by remember { mutableStateOf(false) }
     var longPressedItem by remember { mutableStateOf<WatchProgress?>(null) }
     var selectionMode by remember { mutableStateOf(false) }
     var selectedKeys by remember { mutableStateOf(setOf<String>()) }
+    var showNotificationsSheet by remember { mutableStateOf(false) }
+    var showAllPlatformsSheet by remember { mutableStateOf(false) }
+
+    val hasNotifications = remember(tmdbStatus.state, feed.ottProvidersError, syncStatus.lastError, extensions) {
+        tmdbStatus.state != TmdbConnectionState.CONNECTED ||
+            feed.ottProvidersError != null ||
+            syncStatus.lastError != null ||
+            extensions.none { it.enabled }
+    }
 
     fun toMediaItem(prog: WatchProgress): MediaItem = MediaItem(
         id = prog.mediaId,
@@ -114,26 +180,18 @@ fun HomeScreen(
         episodeNumber = prog.episode
     )
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(NoirColors.Background)
     ) {
-        NoirWordmarkHeader(
-            onExtensionsClick = onOpenExtensions,
-            onRefreshClick = { viewModel.loadHomeFeed() },
-            onSearchClick = onOpenExplore,
-            isRefreshing = feed.isLoading,
-            extensionsIcon = Icons.Default.Extension,
-            searchIcon = Icons.Default.Search
-        )
-
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 112.dp),
+            contentPadding = PaddingValues(top = 0.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            // Hero Carousel
+            // 02. Cinematic Featured Banner
             item(key = "hero") {
                 if (feed.isLoading && feed.heroItems.isEmpty()) {
                     SkeletonHeroCard()
@@ -143,7 +201,8 @@ fun HomeScreen(
                         watchlistIds = watchlistIds,
                         onPlay = onPlayMedia,
                         onDetails = onOpenDetails,
-                        onToggleWatchlist = { viewModel.toggleWatchlist(it) }
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onOttProviderClick = onOpenOttProvider
                     )
                 }
             }
@@ -155,7 +214,88 @@ fun HomeScreen(
                 }
             }
 
-            // Continue Watching (hidden automatically when empty)
+            // 03. Explore OTT Platforms
+            item(key = "ott_platforms") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    NoirSectionHeader(
+                        title = "Explore OTT Platforms",
+                        subtitle = "Streaming in $watchRegion • Hold to pin favourite",
+                        actionText = if (feed.ottProviders.isNotEmpty()) "View All" else null,
+                        onActionClick = { showAllPlatformsSheet = true }
+                    )
+                    when {
+                        feed.isLoading && feed.ottProviders.isEmpty() -> {
+                            SkeletonOttPlatformRow()
+                        }
+
+                        feed.ottProviders.isNotEmpty() -> {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(
+                                    items = feed.ottProviders.take(24),
+                                    key = { "ott_${it.providerId}" }
+                                ) { provider ->
+                                    OttPlatformLogoCard(
+                                        provider = provider,
+                                        isFavorite = provider.providerId in settings.favoriteOttProviderIds,
+                                        onClick = { onOpenOttProvider(provider) },
+                                        onLongClick = { viewModel.toggleFavoriteOttProvider(provider) }
+                                    )
+                                }
+                            }
+                        }
+
+                        settings.tmdbApiKey.isBlank() -> {
+                            Surface(
+                                onClick = onOpenIntegrations,
+                                shape = RoundedCornerShape(16.dp),
+                                color = NoirColors.Card,
+                                border = BorderStroke(0.75.dp, NoirColors.Border),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Key,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Connect TMDB for India OTT Platforms",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = "Save your TMDB key in Integrations to browse Netflix, Prime Video, JioHotstar, Sony LIV & regional platforms.",
+                                            fontSize = 11.5.sp,
+                                            color = NoirColors.TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        feed.ottProvidersError != null -> {
+                            NoirErrorBanner(
+                                message = feed.ottProvidersError ?: "Failed to load OTT platforms",
+                                onRetry = { viewModel.loadHomeFeed() }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 04. Continue Watching (hidden automatically when empty)
             if (continueWatching.isNotEmpty()) {
                 item(key = "continue") {
                     Column {
@@ -187,40 +327,71 @@ fun HomeScreen(
                                     }
                                 } else {
                                     Box {
-                                        IconButton(
-                                            onClick = { showHeaderMenu = true },
-                                            modifier = Modifier.size(32.dp)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .background(NoirColors.Card)
+                                                .border(0.6.dp, NoirColors.Border, CircleShape)
+                                                .clickable { showHeaderMenu = true },
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 Icons.Default.MoreVert,
                                                 contentDescription = "Continue Watching options",
                                                 tint = NoirColors.TextSecondary,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(15.dp)
                                             )
                                         }
                                         DropdownMenu(
                                             expanded = showHeaderMenu,
                                             onDismissRequest = { showHeaderMenu = false },
-                                            modifier = Modifier.background(NoirColors.Elevated)
+                                            shape = RoundedCornerShape(16.dp),
+                                            containerColor = Color(0xF5111116),
+                                            tonalElevation = 0.dp,
+                                            shadowElevation = 18.dp,
+                                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+                                            modifier = Modifier.widthIn(min = 192.dp)
                                         ) {
                                             DropdownMenuItem(
-                                                text = { Text("View All", color = Color.White) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Default.VideoLibrary, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                                },
+                                                text = { Text("View All", color = Color.White, fontSize = 13.sp) },
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
                                                 onClick = { showHeaderMenu = false; onOpenLibrary() }
                                             )
                                             DropdownMenuItem(
-                                                text = { Text("Manage History", color = Color.White) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Default.History, null, tint = NoirColors.TextSecondary, modifier = Modifier.size(16.dp))
+                                                },
+                                                text = { Text("Manage History", color = Color(0xFFE4E4E7), fontSize = 13.sp) },
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
                                                 onClick = { showHeaderMenu = false; onOpenLibrary() }
                                             )
                                             DropdownMenuItem(
-                                                text = { Text("Select Multiple", color = Color.White) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Default.CheckBox, null, tint = NoirColors.TextSecondary, modifier = Modifier.size(16.dp))
+                                                },
+                                                text = { Text("Select Multiple", color = Color(0xFFE4E4E7), fontSize = 13.sp) },
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
                                                 onClick = {
                                                     showHeaderMenu = false
                                                     selectionMode = true
                                                     selectedKeys = emptySet()
                                                 }
                                             )
+                                            HorizontalDivider(
+                                                color = Color.White.copy(alpha = 0.08f),
+                                                thickness = 0.5.dp,
+                                                modifier = Modifier.padding(vertical = 4.dp)
+                                            )
                                             DropdownMenuItem(
-                                                text = { Text("Clear All", color = Color(0xFFF87171)) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Default.DeleteOutline, null, tint = Color(0xFFF87171), modifier = Modifier.size(16.dp))
+                                                },
+                                                text = { Text("Clear All", color = Color(0xFFF87171), fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
                                                 onClick = {
                                                     showHeaderMenu = false
                                                     showClearAllDialog = true
@@ -264,87 +435,341 @@ fun HomeScreen(
                 }
             }
 
-            // Tamil Picks
+            // 05. Trending Today
+            if (feed.isLoading || feed.trendingToday.isNotEmpty()) {
+                item(key = "trending_today") {
+                    HomeMediaSectionRow(
+                        title = "Trending Today",
+                        keyPrefix = "tt",
+                        items = feed.trendingToday,
+                        isLoading = feed.isLoading && feed.trendingToday.isEmpty(),
+                        watchlistIds = watchlistIds,
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            viewModel.openSectionViewAll(
+                                title = "Trending Today",
+                                initialItems = feed.trendingToday
+                            )
+                        }
+                    )
+                }
+            }
+
+            // 06. Latest OTT Releases
+            if (feed.isLoadingOttSections || feed.latestOttReleases.isNotEmpty()) {
+                item(key = "latest_ott") {
+                    HomeMediaSectionRow(
+                        title = "Latest OTT Releases",
+                        keyPrefix = "lott",
+                        items = feed.latestOttReleases,
+                        isLoading = feed.isLoadingOttSections && feed.latestOttReleases.isEmpty(),
+                        watchlistIds = watchlistIds,
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            viewModel.openSectionViewAll(
+                                title = "Latest OTT Releases",
+                                initialItems = feed.latestOttReleases,
+                                discoverSpec = OttDiscoverSpec(
+                                    isTv = false,
+                                    sortByMovie = "primary_release_date.desc",
+                                    releaseDateLte = today,
+                                    minVotes = 10,
+                                    digitalReleaseOnly = true,
+                                    monetizations = defaultMon
+                                )
+                            )
+                        }
+                    )
+                }
+            }
+
+            // 07. Top 10 in India
+            if (feed.isLoading || feed.top10India.isNotEmpty()) {
+                item(key = "top10_india") {
+                    Column {
+                        NoirSectionHeader(
+                            title = "Top 10 in India",
+                            actionText = if (feed.top10India.isNotEmpty()) "View All" else null,
+                            onActionClick = {
+                                viewModel.openSectionViewAll(
+                                    title = "Top 10 in India",
+                                    initialItems = feed.top10India
+                                )
+                            }
+                        )
+                        if (feed.isLoading && feed.top10India.isEmpty()) {
+                            SkeletonPosterRow()
+                        } else {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                itemsIndexed(
+                                    items = feed.top10India.take(10),
+                                    key = { idx, item -> "top10_${idx}_${item.id}" }
+                                ) { index, item ->
+                                    Top10IndiaCard(
+                                        rank = index + 1,
+                                        item = item,
+                                        onClick = { onOpenDetails(item) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 08. Latest Tamil Movies
             if (feed.isLoading || feed.tamilPicks.isNotEmpty()) {
                 item(key = "tamil") {
-                    Column {
-                        NoirSectionHeader(
-                            title = "Tamil Picks",
-                            actionText = "Explore",
-                            onActionClick = onOpenExplore
-                        )
-                        if (feed.isLoading && feed.tamilPicks.isEmpty()) {
-                            SkeletonPosterRow()
-                        } else {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                items(feed.tamilPicks, key = { "ta_${it.id}" }) { item ->
-                                    NoirPosterCard(item = item, width = 142.dp, onClick = { onOpenDetails(item) })
-                                }
-                            }
+                    HomeMediaSectionRow(
+                        title = "Latest Tamil Movies",
+                        keyPrefix = "ta",
+                        items = feed.tamilPicks,
+                        isLoading = feed.isLoading && feed.tamilPicks.isEmpty(),
+                        watchlistIds = watchlistIds,
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            viewModel.openSectionViewAll(
+                                title = "Latest Tamil Movies",
+                                initialItems = feed.tamilPicks,
+                                discoverSpec = OttDiscoverSpec(
+                                    isTv = false,
+                                    sortByMovie = "primary_release_date.desc",
+                                    originalLanguage = "ta",
+                                    releaseDateLte = today,
+                                    minVotes = 3
+                                )
+                            )
                         }
-                    }
+                    )
                 }
             }
 
-            // Trending Movies
-            if (feed.isLoading || feed.trendingMovies.isNotEmpty()) {
-                item(key = "movies") {
-                    Column {
-                        NoirSectionHeader(
-                            title = "Trending Movies",
-                            actionText = "Explore",
-                            onActionClick = onOpenExplore
-                        )
-                        if (feed.isLoading && feed.trendingMovies.isEmpty()) {
-                            SkeletonPosterRow()
-                        } else {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                items(feed.trendingMovies, key = { "mv_${it.id}" }) { item ->
-                                    NoirPosterCard(item = item, width = 142.dp, onClick = { onOpenDetails(item) })
-                                }
-                            }
+            // 09. Tamil Dubbed Movies (strictly verified items only)
+            if (feed.tamilDubbedMovies.isNotEmpty()) {
+                item(key = "tamil_dubbed") {
+                    HomeMediaSectionRow(
+                        title = "Tamil Dubbed Movies",
+                        keyPrefix = "tadub",
+                        items = feed.tamilDubbedMovies,
+                        isLoading = false,
+                        watchlistIds = watchlistIds,
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            viewModel.openSectionViewAll(
+                                title = "Tamil Dubbed Movies",
+                                initialItems = feed.tamilDubbedMovies
+                            )
                         }
-                    }
+                    )
                 }
             }
 
-            // Trending Series
+            // 10. Trending Web Series
             if (feed.isLoading || feed.trendingSeries.isNotEmpty()) {
                 item(key = "series") {
-                    Column {
-                        NoirSectionHeader(
-                            title = "Trending Series",
-                            actionText = "Explore",
-                            onActionClick = onOpenExplore
-                        )
-                        if (feed.isLoading && feed.trendingSeries.isEmpty()) {
-                            SkeletonPosterRow()
-                        } else {
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                items(feed.trendingSeries, key = { "sr_${it.id}" }) { item ->
-                                    NoirPosterCard(item = item, width = 142.dp, onClick = { onOpenDetails(item) })
-                                }
-                            }
+                    HomeMediaSectionRow(
+                        title = "Trending Web Series",
+                        keyPrefix = "sr",
+                        items = feed.trendingSeries,
+                        isLoading = feed.isLoading && feed.trendingSeries.isEmpty(),
+                        watchlistIds = watchlistIds,
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            viewModel.openSectionViewAll(
+                                title = "Trending Web Series",
+                                initialItems = feed.trendingSeries,
+                                discoverSpec = OttDiscoverSpec(
+                                    isTv = true,
+                                    sortByTv = "popularity.desc"
+                                )
+                            )
                         }
-                    }
+                    )
                 }
             }
 
-            // Top Anime
+            // 11. Top IMDb Rated Movies (explicitly falls back to TMDB title if verified IMDb unavailable)
+            if (feed.isLoadingOttSections || feed.topImdbMovies.isNotEmpty()) {
+                val imdbTitle = if (feed.topImdbMoviesVerified) "Top IMDb Rated Movies" else "Top Rated Movies on TMDB"
+                item(key = "top_imdb") {
+                    HomeMediaSectionRow(
+                        title = imdbTitle,
+                        subtitle = if (feed.topImdbMoviesVerified) "Verified IMDb scores" else "TMDB community ratings",
+                        keyPrefix = "imdb",
+                        items = feed.topImdbMovies,
+                        isLoading = feed.isLoadingOttSections && feed.topImdbMovies.isEmpty(),
+                        watchlistIds = watchlistIds,
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            viewModel.openSectionViewAll(
+                                title = imdbTitle,
+                                initialItems = feed.topImdbMovies,
+                                discoverSpec = OttDiscoverSpec(
+                                    isTv = false,
+                                    sortByMovie = "vote_average.desc",
+                                    minVotes = 500
+                                )
+                            )
+                        }
+                    )
+                }
+            }
+
+            // 12. Popular on Netflix
+            if (feed.popularOnNetflix.isNotEmpty()) {
+                item(key = "popular_netflix") {
+                    HomeMediaSectionRow(
+                        title = "Popular on Netflix",
+                        keyPrefix = "nflx",
+                        items = feed.popularOnNetflix,
+                        isLoading = false,
+                        watchlistIds = watchlistIds,
+                        actionText = if (feed.netflixProvider != null) "Explore" else "View All",
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            val p = feed.netflixProvider
+                            if (p != null) onOpenOttProvider(p)
+                            else viewModel.openSectionViewAll("Popular on Netflix", feed.popularOnNetflix)
+                        }
+                    )
+                }
+            }
+
+            // 13. Popular on Prime Video
+            if (feed.popularOnPrime.isNotEmpty()) {
+                item(key = "popular_prime") {
+                    HomeMediaSectionRow(
+                        title = "Popular on Prime Video",
+                        keyPrefix = "prime",
+                        items = feed.popularOnPrime,
+                        isLoading = false,
+                        watchlistIds = watchlistIds,
+                        actionText = if (feed.primeProvider != null) "Explore" else "View All",
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            val p = feed.primeProvider
+                            if (p != null) onOpenOttProvider(p)
+                            else viewModel.openSectionViewAll("Popular on Prime Video", feed.popularOnPrime)
+                        }
+                    )
+                }
+            }
+
+            // 14. Popular on JioHotstar
+            if (feed.popularOnJioHotstar.isNotEmpty()) {
+                item(key = "popular_hotstar") {
+                    HomeMediaSectionRow(
+                        title = "Popular on JioHotstar",
+                        keyPrefix = "hotstar",
+                        items = feed.popularOnJioHotstar,
+                        isLoading = false,
+                        watchlistIds = watchlistIds,
+                        actionText = if (feed.jioHotstarProvider != null) "Explore" else "View All",
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            val p = feed.jioHotstarProvider
+                            if (p != null) onOpenOttProvider(p)
+                            else viewModel.openSectionViewAll("Popular on JioHotstar", feed.popularOnJioHotstar)
+                        }
+                    )
+                }
+            }
+
+            // 15. Popular on Sony LIV
+            if (feed.popularOnSonyLiv.isNotEmpty()) {
+                item(key = "popular_sonyliv") {
+                    HomeMediaSectionRow(
+                        title = "Popular on Sony LIV",
+                        keyPrefix = "sonyliv",
+                        items = feed.popularOnSonyLiv,
+                        isLoading = false,
+                        watchlistIds = watchlistIds,
+                        actionText = if (feed.sonyLivProvider != null) "Explore" else "View All",
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            val p = feed.sonyLivProvider
+                            if (p != null) onOpenOttProvider(p)
+                            else viewModel.openSectionViewAll("Popular on Sony LIV", feed.popularOnSonyLiv)
+                        }
+                    )
+                }
+            }
+
+            // 16. Latest Malayalam Movies
+            if (feed.latestMalayalamMovies.isNotEmpty()) {
+                item(key = "latest_malayalam") {
+                    HomeMediaSectionRow(
+                        title = "Latest Malayalam Movies",
+                        keyPrefix = "ml",
+                        items = feed.latestMalayalamMovies,
+                        isLoading = false,
+                        watchlistIds = watchlistIds,
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            viewModel.openSectionViewAll(
+                                title = "Latest Malayalam Movies",
+                                initialItems = feed.latestMalayalamMovies,
+                                discoverSpec = OttDiscoverSpec(
+                                    isTv = false,
+                                    sortByMovie = "primary_release_date.desc",
+                                    originalLanguage = "ml",
+                                    releaseDateLte = today,
+                                    minVotes = 3
+                                )
+                            )
+                        }
+                    )
+                }
+            }
+
+            // 17. Latest Telugu Movies
+            if (feed.latestTeluguMovies.isNotEmpty()) {
+                item(key = "latest_telugu") {
+                    HomeMediaSectionRow(
+                        title = "Latest Telugu Movies",
+                        keyPrefix = "te",
+                        items = feed.latestTeluguMovies,
+                        isLoading = false,
+                        watchlistIds = watchlistIds,
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            viewModel.openSectionViewAll(
+                                title = "Latest Telugu Movies",
+                                initialItems = feed.latestTeluguMovies,
+                                discoverSpec = OttDiscoverSpec(
+                                    isTv = false,
+                                    sortByMovie = "primary_release_date.desc",
+                                    originalLanguage = "te",
+                                    releaseDateLte = today,
+                                    minVotes = 3
+                                )
+                            )
+                        }
+                    )
+                }
+            }
+
+            // 18. Trending Anime
             if (feed.isLoading || feed.topAnime.isNotEmpty()) {
                 item(key = "anime") {
                     Column {
                         NoirSectionHeader(
-                            title = "Top Anime",
+                            title = "Trending Anime",
                             actionText = "Anime Hub",
                             onActionClick = onOpenAnime
                         )
@@ -356,11 +781,106 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 items(feed.topAnime, key = { "an_${it.id}" }) { item ->
-                                    NoirPosterCard(item = item, width = 142.dp, onClick = { onOpenDetails(item) })
+                                    NoirPosterCard(
+                                        item = item,
+                                        width = 140.dp,
+                                        inWatchlist = item.id in watchlistIds,
+                                        onToggleWatchlist = { viewModel.toggleWatchlist(item) },
+                                        onClick = { onOpenDetails(item) }
+                                    )
                                 }
                             }
                         }
                     }
+                }
+            }
+
+            // 19. Korean Dramas
+            if (feed.koreanDramas.isNotEmpty()) {
+                item(key = "korean_dramas") {
+                    HomeMediaSectionRow(
+                        title = "Korean Dramas",
+                        keyPrefix = "ko",
+                        items = feed.koreanDramas,
+                        isLoading = false,
+                        watchlistIds = watchlistIds,
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            viewModel.openSectionViewAll(
+                                title = "Korean Dramas",
+                                initialItems = feed.koreanDramas,
+                                discoverSpec = OttDiscoverSpec(
+                                    isTv = true,
+                                    sortByTv = "popularity.desc",
+                                    originalLanguage = "ko"
+                                )
+                            )
+                        }
+                    )
+                }
+            }
+
+            // 20. Action and Thriller
+            if (feed.actionAndThriller.isNotEmpty()) {
+                item(key = "action_thriller") {
+                    HomeMediaSectionRow(
+                        title = "Action and Thriller",
+                        keyPrefix = "act",
+                        items = feed.actionAndThriller,
+                        isLoading = false,
+                        watchlistIds = watchlistIds,
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            viewModel.openSectionViewAll(
+                                title = "Action and Thriller",
+                                initialItems = feed.actionAndThriller
+                            )
+                        }
+                    )
+                }
+            }
+
+            // 21. Recommended for You
+            if (feed.recommendedForYou.isNotEmpty()) {
+                item(key = "recommended") {
+                    HomeMediaSectionRow(
+                        title = "Recommended for You",
+                        keyPrefix = "rec",
+                        items = feed.recommendedForYou,
+                        isLoading = false,
+                        watchlistIds = watchlistIds,
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            viewModel.openSectionViewAll(
+                                title = "Recommended for You",
+                                initialItems = feed.recommendedForYou
+                            )
+                        }
+                    )
+                }
+            }
+
+            // 22. Upcoming Movies
+            if (feed.upcomingMovies.isNotEmpty()) {
+                item(key = "upcoming") {
+                    HomeMediaSectionRow(
+                        title = "Upcoming Movies",
+                        keyPrefix = "upc",
+                        items = feed.upcomingMovies,
+                        isLoading = false,
+                        watchlistIds = watchlistIds,
+                        onOpenDetails = onOpenDetails,
+                        onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+                        onViewAll = {
+                            viewModel.openSectionViewAll(
+                                title = "Upcoming Movies",
+                                initialItems = feed.upcomingMovies
+                            )
+                        }
+                    )
                 }
             }
 
@@ -378,7 +898,13 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(watchlist, key = { "wl_${it.id}" }) { item ->
-                                NoirPosterCard(item = item, width = 142.dp, onClick = { onOpenDetails(item) })
+                                NoirPosterCard(
+                                    item = item,
+                                    width = 140.dp,
+                                    inWatchlist = true,
+                                    onToggleWatchlist = { viewModel.toggleWatchlist(item) },
+                                    onClick = { onOpenDetails(item) }
+                                )
                             }
                         }
                     }
@@ -389,6 +915,7 @@ fun HomeScreen(
             if (!feed.isLoading &&
                 feed.error == null &&
                 feed.tamilPicks.isEmpty() &&
+                feed.trendingToday.isEmpty() &&
                 feed.trendingMovies.isEmpty() &&
                 feed.trendingSeries.isEmpty() &&
                 feed.topAnime.isEmpty()
@@ -404,7 +931,88 @@ fun HomeScreen(
                     )
                 }
             }
+
+            if (feed.ottProviders.isNotEmpty()) {
+                item(key = "home_attribution") {
+                    Text(
+                        text = "Streaming provider availability ($watchRegion) via TMDB & JustWatch.",
+                        fontSize = 11.sp,
+                        color = NoirColors.TextTertiary,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
+            }
         }
+
+        // 01. Transparent Overlay Header transitioning to dark surface on scroll
+        HomeOverlayHeader(
+            isScrolled = isHeaderScrolled,
+            profileInitials = activeProfile?.avatarInitials ?: "N",
+            profileColorHex = activeProfile?.avatarColorHex ?: "#FF334B",
+            profilePhotoUrl = authSnapshot?.photoUrl ?: activeProfile?.avatarUrl,
+            hasNotifications = hasNotifications,
+            onLogoClick = { coroutineScope.launch { listState.animateScrollToItem(0) } },
+            onSearchClick = onOpenExplore,
+            onNotificationsClick = { showNotificationsSheet = true },
+            onProfileClick = onOpenProfile,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+    }
+
+    if (showAllPlatformsSheet) {
+        AllOttPlatformsSheet(
+            providers = feed.ottProviders,
+            favoriteIds = settings.favoriteOttProviderIds.toSet(),
+            watchRegion = watchRegion,
+            accent = accent,
+            onSelectProvider = {
+                showAllPlatformsSheet = false
+                onOpenOttProvider(it)
+            },
+            onToggleFavorite = { viewModel.toggleFavoriteOttProvider(it) },
+            onDismiss = { showAllPlatformsSheet = false }
+        )
+    }
+
+    if (showNotificationsSheet) {
+        HomeNotificationsSheet(
+            tmdbMessage = tmdbStatus.message,
+            tmdbConnected = tmdbStatus.state == TmdbConnectionState.CONNECTED,
+            enabledAddonsCount = extensions.count { it.enabled },
+            totalAddonsCount = extensions.size,
+            syncState = syncStatus.state,
+            syncError = syncStatus.lastError,
+            ottError = feed.ottProvidersError,
+            accent = accent,
+            onRefreshHome = {
+                showNotificationsSheet = false
+                viewModel.loadHomeFeed()
+            },
+            onOpenIntegrations = {
+                showNotificationsSheet = false
+                onOpenIntegrations()
+            },
+            onOpenExtensions = {
+                showNotificationsSheet = false
+                onOpenExtensions()
+            },
+            onDismiss = { showNotificationsSheet = false }
+        )
+    }
+
+    if (sectionViewAll.isOpen) {
+        SectionViewAllSheet(
+            state = sectionViewAll,
+            watchlistIds = watchlistIds,
+            accent = accent,
+            onOpenDetails = {
+                viewModel.closeSectionViewAll()
+                onOpenDetails(it)
+            },
+            onToggleWatchlist = { viewModel.toggleWatchlist(it) },
+            onLoadMore = { viewModel.loadMoreSectionViewAll() },
+            onDismiss = { viewModel.closeSectionViewAll() }
+        )
     }
 
     // Clear All Confirmation Dialog
@@ -562,6 +1170,261 @@ private fun ContinueActionRow(
         ) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
             Text(label, style = MaterialTheme.typography.titleMedium, color = tint, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun HomeMediaSectionRow(
+    title: String,
+    keyPrefix: String,
+    items: List<MediaItem>,
+    isLoading: Boolean,
+    watchlistIds: Set<String>,
+    subtitle: String? = null,
+    actionText: String = "View All",
+    onOpenDetails: (MediaItem) -> Unit,
+    onToggleWatchlist: (MediaItem) -> Unit,
+    onViewAll: (() -> Unit)? = null
+) {
+    Column {
+        NoirSectionHeader(
+            title = title,
+            subtitle = subtitle,
+            actionText = if (!isLoading && items.isNotEmpty() && onViewAll != null) actionText else null,
+            onActionClick = onViewAll
+        )
+        if (isLoading) {
+            SkeletonPosterRow()
+        } else {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(items, key = { "${keyPrefix}_${it.id}" }) { item ->
+                    NoirPosterCard(
+                        item = item,
+                        width = 140.dp,
+                        inWatchlist = item.id in watchlistIds,
+                        onToggleWatchlist = { onToggleWatchlist(item) },
+                        onClick = { onOpenDetails(item) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AllOttPlatformsSheet(
+    providers: List<OttProviderInfo>,
+    favoriteIds: Set<Int>,
+    watchRegion: String,
+    accent: Color,
+    onSelectProvider: (OttProviderInfo) -> Unit,
+    onToggleFavorite: (OttProviderInfo) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var search by remember { mutableStateOf("") }
+    val filtered = remember(providers, search) {
+        val clean = search.trim()
+        if (clean.isEmpty()) providers
+        else providers.filter { it.providerName.contains(clean, ignoreCase = true) }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = NoirColors.SurfaceSecondary,
+        contentColor = Color.White,
+        dragHandle = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 380.dp, max = 680.dp)
+                .navigationBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("OTT Platforms ($watchRegion)", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                    Text(
+                        text = "${providers.size} platforms • Tap to explore, hold to pin favourite",
+                        fontSize = 11.5.sp,
+                        color = NoirColors.TextSecondary
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Outlined.Clear, contentDescription = "Close", tint = Color.White)
+                }
+            }
+
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                placeholder = { Text("Filter OTT platforms...", fontSize = 13.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = noirTextFieldColors(accent),
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp)
+            )
+
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 92.dp),
+                contentPadding = PaddingValues(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                gridItems(filtered, key = { "all_ott_${it.providerId}" }) { provider ->
+                    val isFav = provider.providerId in favoriteIds
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        OttPlatformLogoCard(
+                            provider = provider,
+                            isFavorite = isFav,
+                            onClick = { onSelectProvider(provider) },
+                            onLongClick = { onToggleFavorite(provider) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeNotificationsSheet(
+    tmdbMessage: String,
+    tmdbConnected: Boolean,
+    enabledAddonsCount: Int,
+    totalAddonsCount: Int,
+    syncState: String,
+    syncError: String?,
+    ottError: String?,
+    accent: Color,
+    onRefreshHome: () -> Unit,
+    onOpenIntegrations: () -> Unit,
+    onOpenExtensions: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = NoirColors.SurfaceSecondary,
+        contentColor = Color.White,
+        dragHandle = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Outlined.Notifications, contentDescription = null, tint = accent)
+                    Text("Activity & Service Status", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Outlined.Clear, contentDescription = "Close", tint = Color.White)
+                }
+            }
+            HorizontalDivider(color = NoirColors.Hairline, thickness = 0.5.dp)
+
+            NotificationStatusCard(
+                icon = Icons.Outlined.Key,
+                title = "TMDB & OTT Providers",
+                subtitle = ottError ?: tmdbMessage,
+                badge = if (tmdbConnected && ottError == null) "Connected" else "Setup / Check",
+                accent = if (tmdbConnected && ottError == null) Color(0xFF22C55E) else accent,
+                onClick = onOpenIntegrations
+            )
+
+            NotificationStatusCard(
+                icon = Icons.Default.Extension,
+                title = "Streaming Add-ons",
+                subtitle = "$enabledAddonsCount of $totalAddonsCount sources active",
+                badge = "Manage",
+                accent = accent,
+                onClick = onOpenExtensions
+            )
+
+            NotificationStatusCard(
+                icon = Icons.Outlined.CloudSync,
+                title = "Cloud Sync",
+                subtitle = syncError ?: "Status: $syncState",
+                badge = syncState.replaceFirstChar { it.uppercase() },
+                accent = accent,
+                onClick = onRefreshHome
+            )
+
+            OutlinedButton(
+                onClick = onRefreshHome,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(0.75.dp, NoirColors.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color.White)
+                Spacer(Modifier.width(8.dp))
+                Text("Refresh Home Catalog", color = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationStatusCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    badge: String,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = NoirColors.Card,
+        border = BorderStroke(0.75.dp, NoirColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                Text(subtitle, fontSize = 12.sp, color = NoirColors.TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Text(
+                text = badge,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = accent
+            )
         }
     }
 }

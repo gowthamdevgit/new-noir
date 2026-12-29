@@ -7,13 +7,18 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.company.noir.data.remote.firebase.RemoteConfigManager
 import com.company.noir.services.BackupWorker
 import com.company.noir.services.CloudSyncWorker
 import com.google.firebase.FirebaseApp
+import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
-class NoirApplication : Application() {
+class NoirApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
@@ -25,6 +30,38 @@ class NoirApplication : Application() {
             RemoteConfigManager(this).initializeAppCheck(isDebug)
         }
         scheduleBackgroundWorkers()
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        val imageClient = OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("User-Agent", "NOIR-Android/1.0")
+                    .build()
+                chain.proceed(req)
+            }
+            .build()
+
+        return ImageLoader.Builder(this)
+            .okHttpClient(imageClient)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.25)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("coil_image_cache"))
+                    .maxSizeBytes(150L * 1024L * 1024L)
+                    .build()
+            }
+            .respectCacheHeaders(false)
+            .crossfade(true)
+            .build()
     }
 
     private fun scheduleBackgroundWorkers() {

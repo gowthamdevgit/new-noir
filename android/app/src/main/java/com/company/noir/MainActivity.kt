@@ -1,5 +1,8 @@
 package com.company.noir
 
+import android.app.ActivityManager
+import android.graphics.BitmapFactory
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,13 +12,16 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -33,10 +39,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -48,7 +58,6 @@ import com.company.noir.presentation.components.FloatingBottomNavBar
 import com.company.noir.presentation.components.StreamSelectionSheet
 import com.company.noir.presentation.navigation.NoirRoutes
 import com.company.noir.presentation.screens.AnimeScreen
-import com.company.noir.presentation.screens.AuthScreen
 import com.company.noir.presentation.screens.CloudSyncScreen
 import com.company.noir.presentation.screens.DetailsScreen
 import com.company.noir.presentation.screens.ExploreScreen
@@ -57,14 +66,18 @@ import com.company.noir.presentation.screens.HomeScreen
 import com.company.noir.presentation.screens.IntegrationsScreen
 import com.company.noir.presentation.screens.LibraryScreen
 import com.company.noir.presentation.screens.LiveHubScreen
+import com.company.noir.presentation.screens.LoginScreen
+import com.company.noir.presentation.screens.OTTProviderScreen
 import com.company.noir.presentation.screens.PlayerScreen
 import com.company.noir.presentation.screens.ProfileScreen
 import com.company.noir.presentation.screens.ProfileSelectionScreen
+import com.company.noir.presentation.screens.RegisterScreen
 import com.company.noir.presentation.screens.SettingsScreen
 import com.company.noir.presentation.theme.LocalNoirAccent
 import com.company.noir.presentation.theme.NoirColors
 import com.company.noir.presentation.theme.NoirTheme
 import com.company.noir.presentation.viewmodel.MainViewModel
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
 
@@ -73,10 +86,32 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        configureRecentTaskIcon()
         setContent {
             val settings by viewModel.settings.collectAsState()
             NoirTheme(accentHex = settings.accentHex) {
                 NoirAppRoot(viewModel)
+            }
+        }
+    }
+
+    private fun configureRecentTaskIcon() {
+        runCatching {
+            val label = getString(R.string.app_name)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                setTaskDescription(
+                    ActivityManager.TaskDescription.Builder()
+                        .setLabel(label)
+                        .setIcon(R.mipmap.ic_launcher)
+                        .build()
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                @Suppress("DEPRECATION")
+                setTaskDescription(ActivityManager.TaskDescription(label, R.mipmap.ic_launcher))
+            } else {
+                val icon = BitmapFactory.decodeResource(resources, R.drawable.noir_logo)
+                @Suppress("DEPRECATION")
+                setTaskDescription(ActivityManager.TaskDescription(label, icon))
             }
         }
     }
@@ -142,7 +177,13 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                     onOpenExplore = { navController.navigate(NoirRoutes.EXPLORE) },
                     onOpenLive = { navController.navigate(NoirRoutes.LIVE) },
                     onOpenExtensions = { navController.navigate(NoirRoutes.EXTENSIONS) },
-                    onOpenLibrary = { navController.navigate(NoirRoutes.LIBRARY) }
+                    onOpenLibrary = { navController.navigate(NoirRoutes.LIBRARY) },
+                    onOpenOttProvider = { provider ->
+                        viewModel.openOttProvider(provider)
+                        navController.navigate(NoirRoutes.OTT_PROVIDER)
+                    },
+                    onOpenProfile = { navController.navigate(NoirRoutes.PROFILE) },
+                    onOpenIntegrations = { navController.navigate(NoirRoutes.INTEGRATIONS) }
                 )
             }
             composable(NoirRoutes.EXPLORE) {
@@ -211,12 +252,18 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                 IntegrationsScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
             }
             composable(NoirRoutes.SETTINGS) {
-                SettingsScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
+                SettingsScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                    onOpenLogin = { navController.navigate(NoirRoutes.LOGIN) { launchSingleTop = true } },
+                    onOpenCloudSync = { navController.navigate(NoirRoutes.CLOUD_SYNC) { launchSingleTop = true } }
+                )
             }
             composable(NoirRoutes.PROFILE) {
                 ProfileScreen(
                     viewModel = viewModel,
-                    onOpenAuth = { navController.navigate(NoirRoutes.AUTH) },
+                    onOpenAuth = { navController.navigate(NoirRoutes.LOGIN) { launchSingleTop = true } },
+                    onOpenRegister = { navController.navigate(NoirRoutes.REGISTER) { launchSingleTop = true } },
                     onOpenProfiles = { navController.navigate(NoirRoutes.PROFILE_SELECTION) },
                     onOpenCloudSync = { navController.navigate(NoirRoutes.CLOUD_SYNC) },
                     onOpenExtensions = { navController.navigate(NoirRoutes.EXTENSIONS) },
@@ -225,10 +272,50 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                 )
             }
             composable(NoirRoutes.AUTH) {
-                AuthScreen(
+                LoginScreen(
                     viewModel = viewModel,
                     onBack = { navController.popBackStack() },
-                    onAuthenticated = { navController.popBackStack() }
+                    onAuthenticated = {
+                        while (navController.currentBackStackEntry?.destination?.route in setOf(NoirRoutes.AUTH, NoirRoutes.LOGIN, NoirRoutes.REGISTER)) {
+                            if (!navController.popBackStack()) break
+                        }
+                    },
+                    onNavigateToRegister = {
+                        navController.navigate(NoirRoutes.REGISTER) { launchSingleTop = true }
+                    }
+                )
+            }
+            composable(NoirRoutes.LOGIN) {
+                LoginScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                    onAuthenticated = {
+                        while (navController.currentBackStackEntry?.destination?.route in setOf(NoirRoutes.AUTH, NoirRoutes.LOGIN, NoirRoutes.REGISTER)) {
+                            if (!navController.popBackStack()) break
+                        }
+                    },
+                    onNavigateToRegister = {
+                        navController.navigate(NoirRoutes.REGISTER) { launchSingleTop = true }
+                    }
+                )
+            }
+            composable(NoirRoutes.REGISTER) {
+                RegisterScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                    onAuthenticated = {
+                        while (navController.currentBackStackEntry?.destination?.route in setOf(NoirRoutes.AUTH, NoirRoutes.LOGIN, NoirRoutes.REGISTER)) {
+                            if (!navController.popBackStack()) break
+                        }
+                    },
+                    onNavigateToLogin = {
+                        if (!navController.popBackStack(NoirRoutes.LOGIN, inclusive = false)) {
+                            navController.navigate(NoirRoutes.LOGIN) {
+                                popUpTo(NoirRoutes.REGISTER) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
+                    }
                 )
             }
             composable(NoirRoutes.PROFILE_SELECTION) {
@@ -242,7 +329,18 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                 CloudSyncScreen(
                     viewModel = viewModel,
                     onBack = { navController.popBackStack() },
-                    onOpenAuth = { navController.navigate(NoirRoutes.AUTH) }
+                    onOpenAuth = { navController.navigate(NoirRoutes.LOGIN) { launchSingleTop = true } },
+                    onOpenRegister = { navController.navigate(NoirRoutes.REGISTER) { launchSingleTop = true } }
+                )
+            }
+            composable(NoirRoutes.OTT_PROVIDER) {
+                OTTProviderScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                    onOpenDetails = { item ->
+                        viewModel.openDetails(item)
+                        navController.navigate(NoirRoutes.DETAILS)
+                    }
                 )
             }
         }
@@ -289,6 +387,12 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
             onSortChange = { viewModel.updateStreamSort(it) },
             onFilterChange = { viewModel.updateStreamFilter(it) },
             onProbeHealth = { viewModel.probeStreamHealth(it) },
+            onCheckAll = { viewModel.checkAllStreams(forceRefresh = false) },
+            onCheckAgain = { viewModel.checkAllStreams(forceRefresh = true) },
+            onCancelChecks = { viewModel.cancelStreamHealthChecks() },
+            onRetryFailedChecks = { viewModel.retryFailedStreamChecks() },
+            onToggleAvailableOnly = { viewModel.toggleAvailableOnlyFilter(it) },
+            onToggleIncludeUnverified = { viewModel.toggleIncludeUnverifiedInAvailableOnly(it) },
             onPlayStream = { stream ->
                 val media = streamSheetState.media ?: return@StreamSelectionSheet
                 viewModel.startPlayback(
@@ -350,6 +454,36 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                     }
                 }
             )
+        }
+
+        // Branded Noir Splash Overlay displaying the official PNG logo cleanly after system splash
+        var showSplash by rememberSaveable { mutableStateOf(true) }
+        LaunchedEffect(Unit) {
+            if (showSplash) {
+                delay(620)
+                showSplash = false
+            }
+        }
+        AnimatedVisibility(
+            visible = showSplash,
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.94f, animationSpec = tween(220)),
+            exit = fadeOut(tween(300))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(NoirColors.Background),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.noir_logo),
+                    contentDescription = "NOIR",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(136.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                )
+            }
         }
     }
 }

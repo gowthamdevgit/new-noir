@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.company.noir.data.model.ACCENT_PRESETS
 import com.company.noir.presentation.components.BadgeTone
 import com.company.noir.presentation.components.MediaBadge
+import com.company.noir.presentation.components.NoirProfileAvatar
 import com.company.noir.presentation.components.NoirTopAppBar
 import com.company.noir.presentation.theme.LocalNoirAccent
 import com.company.noir.presentation.theme.NoirColors
@@ -61,6 +62,7 @@ fun ProfileSelectionScreen(
 ) {
     val profiles by viewModel.profiles.collectAsState()
     val activeId by viewModel.activeProfileId.collectAsState()
+    val authSnapshot by viewModel.authSnapshot.collectAsState()
     val accent = LocalNoirAccent.current
 
     var showCreate by remember { mutableStateOf(false) }
@@ -111,21 +113,13 @@ fun ProfileSelectionScreen(
                         .padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(62.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(parseHexColor(prof.avatarColorHex))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = prof.avatarInitials,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = Color.White,
-                            maxLines = 1
-                        )
-                    }
+                    NoirProfileAvatar(
+                        photoUrl = prof.avatarUrl ?: if (prof.id == "default") authSnapshot?.photoUrl else null,
+                        initials = prof.avatarInitials,
+                        colorHex = prof.avatarColorHex,
+                        size = 62.dp,
+                        cornerRadius = 18.dp
+                    )
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = prof.name,

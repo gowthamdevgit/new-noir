@@ -1,6 +1,8 @@
 package com.company.noir.presentation.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -35,11 +38,13 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,6 +52,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -62,6 +68,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,10 +78,12 @@ import androidx.compose.ui.unit.sp
 import com.company.noir.data.model.ProviderFetchStatus
 import com.company.noir.data.model.ProviderNotice
 import com.company.noir.data.model.StreamEntryCategory
+import com.company.noir.data.model.StreamHealthState
 import com.company.noir.data.model.StreamSortMode
 import com.company.noir.data.model.StreamSource
 import com.company.noir.data.model.buildStreamBadges
 import com.company.noir.presentation.theme.LocalNoirAccent
+import com.company.noir.presentation.theme.LocalNoirAccentSoft
 import com.company.noir.presentation.theme.NoirColors
 import com.company.noir.presentation.viewmodel.StreamSheetState
 
@@ -85,6 +95,12 @@ fun StreamSelectionSheet(
     onSortChange: (StreamSortMode) -> Unit,
     onFilterChange: (String) -> Unit,
     onProbeHealth: (StreamSource) -> Unit,
+    onCheckAll: () -> Unit = {},
+    onCheckAgain: () -> Unit = {},
+    onCancelChecks: () -> Unit = {},
+    onRetryFailedChecks: () -> Unit = {},
+    onToggleAvailableOnly: (Boolean) -> Unit = {},
+    onToggleIncludeUnverified: (Boolean) -> Unit = {},
     onPlayStream: (StreamSource) -> Unit,
     onUseAsExternalAudio: (StreamSource) -> Unit,
     onRetrySearch: () -> Unit = {},
@@ -93,15 +109,22 @@ fun StreamSelectionSheet(
     if (!state.isOpen) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val accent = LocalNoirAccent.current
+    val accentSoft = LocalNoirAccentSoft.current
+    val haptic = LocalHapticFeedback.current
     var showStatuses by remember { mutableStateOf(false) }
 
     val validStreams = remember(state.streams) {
         state.streams.filter { it.isPlayableOrTorrent }
     }
     val filters = listOf("All", "Direct", "Tamil", "4K", "1080p", "Cached", "HDR", "P2P")
-    val filteredStreams = remember(validStreams, state.activeFilter) {
+    val filteredStreams = remember(
+        validStreams,
+        state.activeFilter,
+        state.availableOnlyFilter,
+        state.includeUnverifiedInAvailableOnly
+    ) {
         validStreams.filter { s ->
-            when (state.activeFilter) {
+            val matchesQualityFilter = when (state.activeFilter) {
                 "Direct" -> s.isDirectPlayable
                 "Tamil" -> s.hasTamilAudio
                 "4K" -> s.resolutionHeight >= 2160
@@ -110,6 +133,26 @@ fun StreamSelectionSheet(
                 "HDR" -> !s.hdrTag.isNullOrBlank()
                 "P2P" -> s.isTorrent
                 else -> true
+            }
+            if (!matchesQualityFilter) return@filter false
+            if (!state.availableOnlyFilter) return@filter true
+
+            when (s.healthReport?.state) {
+                StreamHealthState.EXCELLENT,
+                StreamHealthState.AVAILABLE,
+                StreamHealthState.READY_TO_BUFFER,
+                StreamHealthState.PEERS_CONNECTED,
+                StreamHealthState.METADATA_VERIFIED,
+                StreamHealthState.P2P_AVAILABLE,
+                StreamHealthState.BUFFERING,
+                StreamHealthState.SLOW,
+                StreamHealthState.UNSTABLE -> true
+                StreamHealthState.UNAVAILABLE,
+                StreamHealthState.UNSUPPORTED -> false
+                StreamHealthState.CHECKING -> true
+                StreamHealthState.STALLED,
+                StreamHealthState.UNKNOWN,
+                null -> state.includeUnverifiedInAvailableOnly
             }
         }
     }
@@ -143,10 +186,10 @@ fun StreamSelectionSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 380.dp, max = 700.dp)
+                .heightIn(min = 380.dp, max = 720.dp)
                 .padding(bottom = 18.dp)
         ) {
-            // Header
+            // Header: Select Stream [Close] + Movie Name + Providers & Streams counts
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -176,13 +219,36 @@ fun StreamSelectionSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     if (!state.animeMappingSummary.isNullOrBlank()) {
-                        Spacer(Modifier.height(3.dp))
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             text = state.animeMappingSummary,
                             fontSize = 10.5.sp,
                             color = NoirColors.TextTertiary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Providers: $okCount/${stremioStreamStatuses.size} active",
+                            fontSize = 11.sp,
+                            color = NoirColors.TextSecondary,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = if (filteredStreams.size == validStreams.size) {
+                                "Streams: ${validStreams.size}"
+                            } else {
+                                "Streams: ${filteredStreams.size}/${validStreams.size}"
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1
                         )
                     }
                 }
@@ -199,6 +265,232 @@ fun StreamSelectionSheet(
                             contentDescription = "Close",
                             tint = NoirColors.TextSecondary,
                             modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            // Primary Action Bar: [ Check All ] [ Available Only ] [ Refresh ]
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (state.isCheckingAll) onCancelChecks() else onCheckAll()
+                    },
+                    enabled = validStreams.isNotEmpty() && !state.isLoading,
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (state.isCheckingAll) NoirColors.ErrorSoft else accent,
+                    border = if (state.isCheckingAll) BorderStroke(1.dp, NoirColors.Error.copy(alpha = 0.5f)) else null
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (state.isCheckingAll) {
+                            Icon(Icons.Default.Stop, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(15.dp))
+                            Text("Cancel Check", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFF87171), maxLines = 1, softWrap = false)
+                        } else {
+                            Icon(Icons.Default.NetworkCheck, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Text("Check All", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleAvailableOnly(!state.availableOnlyFilter)
+                    },
+                    enabled = validStreams.isNotEmpty(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (state.availableOnlyFilter) accentSoft else NoirColors.Card,
+                    border = BorderStroke(1.dp, if (state.availableOnlyFilter) accent else NoirColors.Border)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FilterAlt,
+                            contentDescription = null,
+                            tint = if (state.availableOnlyFilter) accent else NoirColors.TextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Available Only",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (state.availableOnlyFilter) Color.White else NoirColors.TextSecondary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onRetrySearch,
+                    enabled = !state.isLoading,
+                    shape = RoundedCornerShape(10.dp),
+                    color = NoirColors.Card,
+                    border = BorderStroke(1.dp, NoirColors.Border)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = NoirColors.TextSecondary, modifier = Modifier.size(15.dp))
+                        Text("Refresh", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, softWrap = false)
+                    }
+                }
+
+                if (state.availableOnlyFilter) {
+                    Surface(
+                        onClick = { onToggleIncludeUnverified(!state.includeUnverifiedInAvailableOnly) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (state.includeUnverifiedInAvailableOnly) NoirColors.InfoSoft else NoirColors.Card,
+                        border = BorderStroke(
+                            0.75.dp,
+                            if (state.includeUnverifiedInAvailableOnly) NoirColors.Info.copy(alpha = 0.5f) else NoirColors.Border
+                        )
+                    ) {
+                        Text(
+                            text = if (state.includeUnverifiedInAvailableOnly) "+ Unknown" else "Include Unknown",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (state.includeUnverifiedInAvailableOnly) Color(0xFF7DD3FC) else NoirColors.TextTertiary,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+
+            // Live Check Progress or Completion Summary Banner
+            AnimatedVisibility(
+                visible = state.isCheckingAll || state.hasCompletedHealthSweep,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                val total = state.checkingTotal.coerceAtLeast(validStreams.size)
+                val completed = state.checkingCompleted.coerceIn(0, total)
+                val remaining = (total - completed).coerceAtLeast(0)
+                val unknownTotal = (total - state.checkingAvailableCount - state.checkingUnavailableCount).coerceAtLeast(state.checkingUnknownCount)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(NoirColors.Card)
+                        .border(0.75.dp, NoirColors.Border, RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.isCheckingAll) {
+                        val progress by animateFloatAsState(
+                            targetValue = if (total > 0) completed.toFloat() / total.toFloat() else 0f,
+                            animationSpec = tween(220),
+                            label = "checkProgress"
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Checking streams... $completed/$total",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Remaining: $remaining",
+                                fontSize = 11.sp,
+                                color = NoirColors.TextTertiary
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { progress.coerceIn(0f, 1f) },
+                            color = accent,
+                            trackColor = Color.White.copy(alpha = 0.12f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text("Available: ${state.checkingAvailableCount}", fontSize = 11.sp, color = Color(0xFF4ADE80))
+                            Text("Unavailable: ${state.checkingUnavailableCount}", fontSize = 11.sp, color = Color(0xFFF87171))
+                            Text("Unknown: ${state.checkingUnknownCount}", fontSize = 11.sp, color = NoirColors.TextSecondary)
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("✓ ${state.checkingAvailableCount} Available", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4ADE80))
+                            Text("✕ ${state.checkingUnavailableCount} Unavailable", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFF87171))
+                            Text("? $unknownTotal Unknown", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = NoirColors.TextSecondary)
+                        }
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onToggleAvailableOnly(!state.availableOnlyFilter) },
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.75.dp, if (state.availableOnlyFilter) accent else NoirColors.Border),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text(
+                                    text = if (state.availableOnlyFilter) "Show All Streams" else "Show Available Only",
+                                    fontSize = 11.sp,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onCheckAgain,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.75.dp, NoirColors.Border),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text("Check Again", fontSize = 11.sp, color = Color.White, maxLines = 1, softWrap = false)
+                            }
+                            if (state.checkingUnavailableCount + unknownTotal > 0) {
+                                OutlinedButton(
+                                    onClick = onRetryFailedChecks,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(0.75.dp, NoirColors.Border),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) {
+                                    Text("Retry Failed", fontSize = 11.sp, color = NoirColors.Warning, maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                        Text(
+                            text = "Accessibility check verifies source response only; uninterrupted playback is not guaranteed.",
+                            fontSize = 10.sp,
+                            color = NoirColors.TextTertiary
                         )
                     }
                 }
@@ -223,9 +515,9 @@ fun StreamSelectionSheet(
                     ) {
                         StreamSortMode.entries.forEach { mode ->
                             val label = when (mode) {
-                                StreamSortMode.SMART -> "Recommended"
+                                StreamSortMode.SMART -> "Smart Rank"
                                 StreamSortMode.QUALITY -> "Quality"
-                                StreamSortMode.TAMIL_FIRST -> "Tamil First"
+                                StreamSortMode.TAMIL_FIRST -> "Multi Audio"
                                 StreamSortMode.FASTEST -> "Fastest"
                                 StreamSortMode.SMALLEST -> "Smallest"
                             }
@@ -284,7 +576,7 @@ fun StreamSelectionSheet(
                         }
                         filteredStreams.size == validStreams.size -> buildString {
                             append("${validStreams.size} ${if (validStreams.size == 1) "source" else "sources"} available")
-                            if (state.rejectedCount > 0) append(" · ${state.rejectedCount} filtered")
+                            if (state.rejectedCount > 0) append(" · ${state.rejectedCount} non-stream filtered")
                         }
                         else -> "Showing ${filteredStreams.size} of ${validStreams.size} sources"
                     }
@@ -479,7 +771,11 @@ fun StreamSelectionSheet(
                 filteredStreams.isEmpty() -> {
                     NoirEmptyState(
                         title = "No matching streams",
-                        subtitle = "Try clearing the \"${state.activeFilter}\" filter to view all ${validStreams.size} valid streams.",
+                        subtitle = if (state.availableOnlyFilter) {
+                            "No verified available streams match your filters yet. Try enabling Include Unknown or turning off Available Only."
+                        } else {
+                            "Try clearing the \"${state.activeFilter}\" filter to view all ${validStreams.size} valid streams."
+                        },
                         icon = Icons.Default.Extension
                     )
                 }
@@ -631,6 +927,31 @@ private fun StreamSourceCard(
     onExternalAudio: () -> Unit
 ) {
     val badges = remember(stream) { buildStreamBadges(stream) }
+    val report = stream.healthReport
+    val healthState = report?.state ?: when (stream.healthStatus) {
+        "ok" -> StreamHealthState.AVAILABLE
+        "unstable" -> StreamHealthState.UNSTABLE
+        "dead", "html", "auth_required", "rate_limited", "invalid_content" -> StreamHealthState.UNAVAILABLE
+        else -> StreamHealthState.UNKNOWN
+    }
+
+    val (dotColor, statusText, statusTone) = when (healthState) {
+        StreamHealthState.EXCELLENT -> Triple(Color(0xFF22C55E), "Excellent${report?.latencyMs?.let { " · ${it}ms" }.orEmpty()}", BadgeTone.SUCCESS)
+        StreamHealthState.AVAILABLE -> Triple(Color(0xFF22C55E), "Available${report?.latencyMs?.let { " · ${it}ms" }.orEmpty()}", BadgeTone.SUCCESS)
+        StreamHealthState.READY_TO_BUFFER -> Triple(Color(0xFF22C55E), "Ready to Buffer", BadgeTone.SUCCESS)
+        StreamHealthState.PEERS_CONNECTED -> Triple(Color(0xFF22C55E), "Peers Connected", BadgeTone.SUCCESS)
+        StreamHealthState.METADATA_VERIFIED -> Triple(Color(0xFF38BDF8), "Metadata Verified", BadgeTone.INFO)
+        StreamHealthState.P2P_AVAILABLE -> Triple(Color(0xFF38BDF8), "P2P Available", BadgeTone.INFO)
+        StreamHealthState.BUFFERING -> Triple(Color(0xFF38BDF8), "Buffering", BadgeTone.INFO)
+        StreamHealthState.SLOW -> Triple(Color(0xFFEAB308), "Slow${report?.latencyMs?.let { " · ${it}ms" }.orEmpty()}", BadgeTone.WARNING)
+        StreamHealthState.UNSTABLE -> Triple(Color(0xFFF97316), "Unstable", BadgeTone.WARNING)
+        StreamHealthState.STALLED -> Triple(Color(0xFFF97316), "Stalled", BadgeTone.WARNING)
+        StreamHealthState.UNAVAILABLE -> Triple(Color(0xFFEF4444), "Unavailable", BadgeTone.ERROR)
+        StreamHealthState.UNSUPPORTED -> Triple(Color(0xFFEF4444), "Unsupported", BadgeTone.ERROR)
+        StreamHealthState.CHECKING -> Triple(Color(0xFF38BDF8), "Checking...", BadgeTone.INFO)
+        StreamHealthState.UNKNOWN -> Triple(Color(0xFFA1A1AA), "Unknown", BadgeTone.MUTED)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -638,7 +959,11 @@ private fun StreamSourceCard(
             .background(NoirColors.Card)
             .border(
                 0.75.dp,
-                if (stream.isBestMatch) accent.copy(alpha = 0.55f) else NoirColors.Border,
+                when {
+                    healthState == StreamHealthState.UNAVAILABLE -> NoirColors.Error.copy(alpha = 0.28f)
+                    stream.isBestMatch -> accent.copy(alpha = 0.55f)
+                    else -> NoirColors.Border
+                },
                 RoundedCornerShape(16.dp)
             )
             .padding(14.dp)
@@ -648,6 +973,20 @@ private fun StreamSourceCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (healthState == StreamHealthState.CHECKING) {
+                CircularProgressIndicator(
+                    color = Color(0xFF38BDF8),
+                    strokeWidth = 1.8.dp,
+                    modifier = Modifier.size(10.dp)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+            }
             Text(
                 text = stream.providerName,
                 style = MaterialTheme.typography.labelMedium,
@@ -660,17 +999,7 @@ private fun StreamSourceCard(
             if (stream.isBestMatch) {
                 MediaBadge(text = "BEST MATCH", tone = BadgeTone.ACCENT)
             }
-            stream.healthStatus?.let { h ->
-                val (badgeText, tone) = when (h) {
-                    "ok" -> "READY ${stream.latencyMs ?: 0}ms" to BadgeTone.SUCCESS
-                    "html" -> "HTML PAGE" to BadgeTone.ERROR
-                    "auth_required" -> "AUTH" to BadgeTone.WARNING
-                    "rate_limited" -> "RATE LIMIT" to BadgeTone.WARNING
-                    "invalid_content" -> "NOT MEDIA" to BadgeTone.ERROR
-                    else -> "DEAD" to BadgeTone.ERROR
-                }
-                MediaBadge(text = badgeText, tone = tone)
-            }
+            MediaBadge(text = statusText, tone = statusTone)
             if (stream.smartScore >= 1.0) {
                 MediaBadge(
                     text = "${stream.smartScore.toInt()}/100",
@@ -687,7 +1016,7 @@ private fun StreamSourceCard(
             overflow = TextOverflow.Ellipsis
         )
 
-        if (badges.isNotEmpty()) {
+        if (badges.isNotEmpty() || stream.languages.isNotEmpty() || !stream.audioChannels.isNullOrBlank() || (stream.isTorrent && stream.seeders != null)) {
             Spacer(Modifier.height(10.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -699,6 +1028,47 @@ private fun StreamSourceCard(
                         tone = if (badge.equals("Tamil", true)) BadgeTone.ACCENT else BadgeTone.MUTED
                     )
                 }
+                stream.languages.filterNot { it.equals("Tamil", true) }.take(3).forEach { lang ->
+                    MediaBadge(text = lang, tone = BadgeTone.MUTED)
+                }
+                stream.audioChannels?.takeIf { it.isNotBlank() }?.let { ch ->
+                    MediaBadge(text = ch, tone = BadgeTone.MUTED)
+                }
+                if (stream.isTorrent) {
+                    val sCount = report?.seedersCount ?: stream.seeders
+                    val pCount = report?.peerCount
+                    if (sCount != null) {
+                        MediaBadge(
+                            text = if (pCount != null && pCount > sCount) "S:$sCount P:$pCount" else "S:$sCount",
+                            tone = if (sCount > 0) BadgeTone.INFO else BadgeTone.WARNING
+                        )
+                    }
+                }
+            }
+        }
+
+        if (report != null && (!report.detail.isNullOrBlank() || report.checkedAtEpochMs > 0L)) {
+            Spacer(Modifier.height(6.dp))
+            val checkedAgo = if (report.checkedAtEpochMs > 0L) {
+                val secs = ((System.currentTimeMillis() - report.checkedAtEpochMs) / 1000L).coerceAtLeast(0L)
+                when {
+                    secs < 10L -> "Just now"
+                    secs < 60L -> "${secs}s ago"
+                    else -> "${secs / 60L}m ago"
+                }
+            } else null
+            val healthInfoLine = listOfNotNull(
+                report.detail?.takeIf { it.isNotBlank() },
+                checkedAgo?.let { "Checked $it" }
+            ).joinToString(" · ")
+            if (healthInfoLine.isNotBlank()) {
+                Text(
+                    text = healthInfoLine,
+                    fontSize = 10.5.sp,
+                    color = if (healthState == StreamHealthState.UNAVAILABLE) Color(0xFFFCA5A5) else NoirColors.TextTertiary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
@@ -720,7 +1090,7 @@ private fun StreamSourceCard(
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(5.dp))
                 Text(
-                    text = if (stream.isTorrent && !stream.isCached) "Open P2P" else "Play",
+                    text = if (stream.isTorrent && !stream.isCached) "Stream P2P" else "Play",
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -750,21 +1120,21 @@ private fun StreamSourceCard(
                         softWrap = false
                     )
                 }
-                Surface(
-                    onClick = onProbe,
-                    shape = RoundedCornerShape(12.dp),
-                    color = NoirColors.Elevated,
-                    border = BorderStroke(1.dp, NoirColors.Border),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Default.NetworkCheck,
-                            contentDescription = "Probe health",
-                            tint = NoirColors.TextSecondary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
+            }
+            Surface(
+                onClick = onProbe,
+                shape = RoundedCornerShape(12.dp),
+                color = NoirColors.Elevated,
+                border = BorderStroke(1.dp, NoirColors.Border),
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Default.NetworkCheck,
+                        contentDescription = "Check stream health",
+                        tint = NoirColors.TextSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
                 }
             }
         }

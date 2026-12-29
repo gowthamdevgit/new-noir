@@ -27,9 +27,38 @@ data class ContentOrigin(
 )
 
 @Serializable
+enum class OttMonetizationType(val label: String, val tmdbValue: String) {
+    FLATRATE("Subscription", "flatrate"),
+    FREE("Free", "free"),
+    ADS("Ads", "ads"),
+    RENT("Rent", "rent"),
+    BUY("Buy", "buy")
+}
+
+@Serializable
+data class OttProviderInfo(
+    val providerId: Int,
+    val providerName: String,
+    val logoUrl: String? = null,
+    val displayPriority: Int = 999,
+    val supportsMovies: Boolean = false,
+    val supportsTv: Boolean = false,
+    val accentHex: String? = null,
+    val supportedMonetizations: List<OttMonetizationType> = emptyList()
+)
+
+@Serializable
+data class TmdbGenreInfo(
+    val id: Int,
+    val name: String
+)
+
+@Serializable
 data class MediaRatings(
     val imdb: Double? = null,
+    val imdbVotes: Int? = null,
     val tmdb: Double? = null,
+    val tmdbVotes: Int? = null,
     val rottenTomatoes: Int? = null,
     val metacritic: Int? = null,
     val anilist: Int? = null
@@ -40,7 +69,49 @@ data class CastMember(
     val id: String,
     val name: String,
     val character: String = "",
-    val profileUrl: String? = null
+    val profileUrl: String? = null,
+    val tmdbPersonId: Int? = null,
+    val knownForDepartment: String? = null,
+    val episodeCount: Int? = null
+)
+
+@Serializable
+data class CrewMember(
+    val id: String,
+    val name: String,
+    val job: String,
+    val department: String = "",
+    val profileUrl: String? = null,
+    val tmdbPersonId: Int? = null
+)
+
+@Serializable
+data class PersonDetails(
+    val tmdbPersonId: Int,
+    val name: String,
+    val biography: String = "",
+    val birthday: String? = null,
+    val deathday: String? = null,
+    val placeOfBirth: String? = null,
+    val profileUrl: String? = null,
+    val knownForDepartment: String? = null,
+    val knownForCredits: List<MediaItem> = emptyList()
+)
+
+enum class TmdbConnectionState {
+    UNCONFIGURED,
+    VALIDATING,
+    CONNECTED,
+    INVALID_KEY,
+    NETWORK_UNAVAILABLE,
+    RATE_LIMITED,
+    FAILED
+}
+
+data class TmdbConnectionStatus(
+    val state: TmdbConnectionState = TmdbConnectionState.UNCONFIGURED,
+    val message: String = "",
+    val authTypeLabel: String? = null
 )
 
 @Serializable
@@ -73,6 +144,15 @@ data class MediaItem(
     val ratings: MediaRatings = MediaRatings(),
     val cast: List<CastMember> = emptyList(),
     val director: String? = null,
+    val writers: List<String> = emptyList(),
+    val producers: List<String> = emptyList(),
+    val creators: List<String> = emptyList(),
+    val crew: List<CrewMember> = emptyList(),
+    val recommendations: List<MediaItem> = emptyList(),
+    val similarTitles: List<MediaItem> = emptyList(),
+    val galleryBackdrops: List<String> = emptyList(),
+    val galleryPosters: List<String> = emptyList(),
+    val tmdbEnriched: Boolean = false,
     val country: String? = null,
     val originalLanguage: String? = null,
     val isTamilNative: Boolean = false,
@@ -95,6 +175,7 @@ data class MediaItem(
     val status: String? = null,
     val trailerUrl: String? = null,
     val origin: ContentOrigin? = null,
+    val ottProviders: List<OttProviderInfo> = emptyList(),
     val popularity: Double = 0.0,
     val matchScore: Double? = null
 ) {
@@ -132,6 +213,36 @@ enum class StreamSortMode {
     FASTEST,
     SMALLEST
 }
+
+@Serializable
+enum class StreamHealthState {
+    UNKNOWN,
+    CHECKING,
+    EXCELLENT,
+    AVAILABLE,
+    P2P_AVAILABLE,
+    METADATA_VERIFIED,
+    PEERS_CONNECTED,
+    READY_TO_BUFFER,
+    BUFFERING,
+    SLOW,
+    UNSTABLE,
+    STALLED,
+    UNAVAILABLE,
+    UNSUPPORTED
+}
+
+@Serializable
+data class StreamHealthReport(
+    val state: StreamHealthState = StreamHealthState.UNKNOWN,
+    val latencyMs: Long? = null,
+    val statusCode: Int? = null,
+    val detail: String? = null,
+    val peerCount: Int? = null,
+    val seedersCount: Int? = null,
+    val checkedAtEpochMs: Long = 0L,
+    val isFromCache: Boolean = false
+)
 
 @Serializable
 data class SubtitleTrackInfo(
@@ -176,12 +287,14 @@ data class StreamSource(
     val isLive: Boolean = false,
     val isBestMatch: Boolean = false,
     val headers: Map<String, String> = emptyMap(),
+    val trackerUrls: List<String> = emptyList(),
     val subtitles: List<SubtitleTrackInfo> = emptyList(),
     val smartScore: Double = 0.0,
     val scoreReasons: List<String> = emptyList(),
     val validationReasons: List<String> = emptyList(),
     val healthStatus: String? = null,
-    val latencyMs: Long? = null
+    val latencyMs: Long? = null,
+    val healthReport: StreamHealthReport? = null
 ) {
     val isPlayableOrTorrent: Boolean
         get() = entryCategory == StreamEntryCategory.PLAYABLE_MEDIA ||

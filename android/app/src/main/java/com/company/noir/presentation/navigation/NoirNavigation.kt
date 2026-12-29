@@ -13,8 +13,11 @@ object NoirRoutes {
     const val SETTINGS = "settings"
     const val PROFILE = "profile"
     const val AUTH = "auth"
+    const val LOGIN = "login"
+    const val REGISTER = "register"
     const val PROFILE_SELECTION = "profile_selection"
     const val CLOUD_SYNC = "cloud_sync"
+    const val OTT_PROVIDER = "ott_provider"
 
     val PRIMARY_TABS = setOf(HOME, EXPLORE, LIVE, LIBRARY, PROFILE)
 }

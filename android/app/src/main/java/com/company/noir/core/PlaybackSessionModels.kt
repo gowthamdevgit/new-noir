@@ -72,11 +72,8 @@ object PlaybackClassifier {
         return when (contentType) {
             PlaybackContentType.LOCAL_FILE -> PlaybackTransportType.LOCAL_URI
             PlaybackContentType.TORRENT -> {
-                if (stream.url.isNullOrBlank() || stream.url.startsWith("magnet:", ignoreCase = true)) {
-                    PlaybackTransportType.EXTERNAL_HANDOFF
-                } else {
-                    PlaybackTransportType.TORRENT_P2P
-                }
+                // Route all valid torrent/magnet/infoHash sources through NOIR's internal libtorrent engine.
+                PlaybackTransportType.TORRENT_P2P
             }
             PlaybackContentType.HLS -> PlaybackTransportType.HLS_STREAM
             PlaybackContentType.DASH -> PlaybackTransportType.DASH_STREAM
@@ -217,12 +214,14 @@ object HistoryKeyBuilder {
         season: Int? = null,
         episode: Int? = null,
         videoSourceId: String? = null,
-        audioSourceId: String? = null
+        audioSourceId: String? = null,
+        audioTrackId: String? = null
     ): String {
         val base = progressCompositeKey(profileId, mediaId, season, episode)
         val vid = videoSourceId?.trim()?.takeIf { it.isNotEmpty() } ?: "default_v"
         val aud = audioSourceId?.trim()?.takeIf { it.isNotEmpty() } ?: "embedded_a"
-        return "$base|v:${vid.take(64)}|a:${aud.take(64)}"
+        val trackSuffix = audioTrackId?.trim()?.takeIf { it.isNotEmpty() }?.let { "|t:${it.take(48)}" }.orEmpty()
+        return "$base|v:${vid.take(64)}|a:${aud.take(64)}$trackSuffix"
     }
 }
 

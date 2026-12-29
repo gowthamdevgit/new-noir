@@ -17,34 +17,48 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,11 +73,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.company.noir.core.TimeFormatters
+import com.company.noir.data.model.CastMember
+import com.company.noir.data.model.CrewMember
 import com.company.noir.data.model.MediaItem
+import com.company.noir.data.model.PersonDetails
 import com.company.noir.presentation.components.BadgeTone
 import com.company.noir.presentation.components.MediaBadge
+import com.company.noir.presentation.components.NoirAsyncImage
 import com.company.noir.presentation.components.NoirEmptyState
 import com.company.noir.presentation.components.NoirFilterChip
+import com.company.noir.presentation.components.NoirPosterCard
 import com.company.noir.presentation.components.TamilAudioBadge
 import com.company.noir.presentation.theme.LocalNoirAccent
 import com.company.noir.presentation.theme.LocalNoirAccentSoft
@@ -71,7 +90,7 @@ import com.company.noir.presentation.theme.NoirColors
 import com.company.noir.presentation.viewmodel.MainViewModel
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun DetailsScreen(
     viewModel: MainViewModel,
@@ -82,8 +101,12 @@ fun DetailsScreen(
     val isLoadingDetails by viewModel.isLoadingDetails.collectAsState()
     val watchlist by viewModel.watchlist.collectAsState()
     val favorites by viewModel.favorites.collectAsState()
+    val selectedPerson by viewModel.selectedPerson.collectAsState()
+    val isLoadingPerson by viewModel.isLoadingPerson.collectAsState()
     val accent = LocalNoirAccent.current
     val accentSoft = LocalNoirAccentSoft.current
+
+    var showAllCastSheet by remember { mutableStateOf(false) }
 
     val item = media
     if (item == null) {
@@ -105,32 +128,48 @@ fun DetailsScreen(
 
     val inWatchlist = watchlist.any { it.id == item.id }
     val inFavorites = favorites.any { it.id == item.id }
-    val seasons = remember(item.episodes) {
-        item.episodes.map { it.season }.distinct().sorted()
+    val seasons = remember(item.episodes, item.totalSeasons) {
+        val fromEps = item.episodes.map { it.season }.distinct().sorted()
+        if (fromEps.isNotEmpty()) fromEps
+        else if ((item.totalSeasons ?: 0) > 0) (1..item.totalSeasons!!.coerceAtMost(20)).toList()
+        else emptyList()
     }
-    var selectedSeason by remember(seasons) { mutableIntStateOf(seasons.firstOrNull() ?: 1) }
+    var selectedSeason by remember(item.id, seasons) { mutableIntStateOf(seasons.firstOrNull() ?: 1) }
     val seasonEpisodes = remember(item.episodes, selectedSeason) {
         item.episodes.filter { it.season == selectedSeason }.sortedBy { it.episode }
     }
+
+    LaunchedEffect(item.tmdbId, selectedSeason) {
+        val tid = item.tmdbId ?: return@LaunchedEffect
+        if (selectedSeason > 0) {
+            viewModel.loadTmdbSeasonIfNeeded(tid, selectedSeason)
+        }
+    }
+
+    val hasCrewSummary = !item.director.isNullOrBlank() ||
+        item.writers.isNotEmpty() ||
+        item.producers.isNotEmpty() ||
+        item.creators.isNotEmpty()
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(NoirColors.Background),
-        contentPadding = PaddingValues(bottom = 64.dp)
+        contentPadding = PaddingValues(bottom = 72.dp)
     ) {
-        // Hero Backdrop matching web app
+        // Hero Backdrop
         item(key = "hero") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(276.dp)
+                    .height(292.dp)
                     .background(NoirColors.SurfaceSecondary)
             ) {
-                AsyncImage(
-                    model = item.backdropUrl ?: item.posterUrl,
+                NoirAsyncImage(
+                    url = item.backdropUrl ?: item.posterUrl,
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
+                    fallbackIcon = Icons.Default.Movie,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -140,7 +179,7 @@ fun DetailsScreen(
                             Brush.verticalGradient(
                                 listOf(
                                     Color.Black.copy(alpha = 0.35f),
-                                    Color.Black.copy(alpha = 0.55f),
+                                    Color.Black.copy(alpha = 0.58f),
                                     Color.Black
                                 )
                             )
@@ -190,7 +229,7 @@ fun DetailsScreen(
                     }
                 }
 
-                // Poster + Title row anchored cleanly at bottom with zero overlap
+                // Poster + Title / Logo row anchored cleanly at bottom
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -207,10 +246,12 @@ fun DetailsScreen(
                             .background(NoirColors.Card)
                             .border(1.dp, NoirColors.Border, RoundedCornerShape(14.dp))
                     ) {
-                        AsyncImage(
-                            model = item.posterUrl ?: item.backdropUrl,
+                        NoirAsyncImage(
+                            url = item.posterUrl ?: item.backdropUrl,
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
+                            fallbackIcon = Icons.Default.Movie,
+                            fallbackText = item.title,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -235,12 +276,24 @@ fun DetailsScreen(
                             }
                         }
 
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 22.sp, lineHeight = 27.sp),
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (!item.logoUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = item.logoUrl,
+                                contentDescription = item.title,
+                                contentScale = ContentScale.Fit,
+                                alignment = Alignment.CenterStart,
+                                modifier = Modifier
+                                    .fillMaxWidth(0.82f)
+                                    .heightIn(max = 52.dp)
+                            )
+                        } else {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.headlineMedium.copy(fontSize = 22.sp, lineHeight = 27.sp),
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
                         item.primaryRating?.takeIf { it > 0.0 }?.let { rating ->
                             Row(
@@ -260,9 +313,16 @@ fun DetailsScreen(
                                     color = Color.White,
                                     maxLines = 1
                                 )
-                                item.origin?.sourceName?.takeIf { it.isNotBlank() }?.let { src ->
+                                val sourceText = buildString {
+                                    item.origin?.sourceName?.takeIf { it.isNotBlank() }?.let { append(it) }
+                                    if (item.tmdbEnriched && item.origin?.sourceId != "tmdb") {
+                                        if (isNotEmpty()) append(" + ")
+                                        append("TMDB")
+                                    }
+                                }
+                                if (sourceText.isNotBlank()) {
                                     Text(
-                                        text = "· $src",
+                                        text = "· $sourceText",
                                         fontSize = 12.sp,
                                         color = NoirColors.TextTertiary,
                                         maxLines = 1,
@@ -355,6 +415,13 @@ fun DetailsScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (!item.logoUrl.isNullOrBlank()) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White
+                        )
+                    }
                     if (item.overview.isNotBlank()) {
                         Text(
                             text = item.overview,
@@ -376,21 +443,83 @@ fun DetailsScreen(
             }
         }
 
-        // Cast
+        // Crew Details (Director, Creators, Writers, Producers)
+        if (hasCrewSummary) {
+            item(key = "crew") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 14.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(NoirColors.SurfaceSecondary)
+                        .border(0.75.dp, NoirColors.Border, RoundedCornerShape(16.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Crew & Creators", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    item.creators.takeIf { it.isNotEmpty() }?.let { creators ->
+                        CrewInfoLine(label = "Creators", value = creators.joinToString(", "))
+                    }
+                    item.director?.takeIf { it.isNotBlank() }?.let { director ->
+                        CrewInfoLine(label = "Director", value = director)
+                    }
+                    item.writers.takeIf { it.isNotEmpty() }?.let { writers ->
+                        CrewInfoLine(label = "Writers", value = writers.take(4).joinToString(", "))
+                    }
+                    item.producers.takeIf { it.isNotEmpty() }?.let { producers ->
+                        CrewInfoLine(label = "Producers", value = producers.take(4).joinToString(", "))
+                    }
+                }
+            }
+        }
+
+        // Horizontal Scrollable Cast Section with Profile Images, Character Names & View All
         if (item.cast.isNotEmpty()) {
             item(key = "cast") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(top = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Cast", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = item.cast.take(12).joinToString("  ·  ") { it.name },
-                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                        color = NoirColors.TextSecondary
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Cast", style = MaterialTheme.typography.titleLarge)
+                        Surface(
+                            onClick = { showAllCastSheet = true },
+                            shape = RoundedCornerShape(8.dp),
+                            color = NoirColors.Card,
+                            border = BorderStroke(0.75.dp, NoirColors.Border)
+                        ) {
+                            Text(
+                                text = "View All Cast",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = accent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(item.cast.take(18), key = { it.id }) { member ->
+                            CastCard(
+                                member = member,
+                                onClick = {
+                                    member.tmdbPersonId?.let { pid -> viewModel.openPersonDetails(pid) }
+                                        ?: viewModel.showMessage("Save a valid TMDB key to view ${member.name}'s profile.")
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -441,29 +570,28 @@ fun DetailsScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(width = 104.dp, height = 60.dp)
+                            .size(width = 108.dp, height = 62.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(NoirColors.Elevated),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (!ep.thumbnailUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = ep.thumbnailUrl,
-                                contentDescription = ep.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.25f))
-                            )
-                        }
+                        NoirAsyncImage(
+                            url = ep.thumbnailUrl ?: item.backdropUrl,
+                            contentDescription = ep.title,
+                            contentScale = ContentScale.Crop,
+                            fallbackIcon = Icons.Default.Movie,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.28f))
+                        )
                         Box(
                             modifier = Modifier
                                 .size(30.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.65f)),
+                                .background(Color.Black.copy(alpha = 0.68f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -501,6 +629,420 @@ fun DetailsScreen(
                                 color = NoirColors.TextTertiary,
                                 maxLines = 1
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recommendations Row
+        if (item.recommendations.isNotEmpty()) {
+            item(key = "recommendations") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Recommendations",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(item.recommendations, key = { "rec_${it.id}" }) { rec ->
+                            NoirPosterCard(
+                                item = rec,
+                                width = 132.dp,
+                                onClick = { viewModel.openDetails(rec) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Similar Titles Row
+        if (item.similarTitles.isNotEmpty()) {
+            item(key = "similar") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "More Like This",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(item.similarTitles, key = { "sim_${it.id}" }) { sim ->
+                            NoirPosterCard(
+                                item = sim,
+                                width = 132.dp,
+                                onClick = { viewModel.openDetails(sim) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Full Cast & Crew Modal Sheet
+    if (showAllCastSheet) {
+        AllCastCrewSheet(
+            title = item.title,
+            cast = item.cast,
+            crew = item.crew,
+            onSelectActor = { member ->
+                showAllCastSheet = false
+                member.tmdbPersonId?.let { viewModel.openPersonDetails(it) }
+            },
+            onDismiss = { showAllCastSheet = false }
+        )
+    }
+
+    // Actor Details Modal Sheet
+    if (isLoadingPerson || selectedPerson != null) {
+        PersonDetailsSheet(
+            person = selectedPerson,
+            isLoading = isLoadingPerson,
+            onSelectCredit = { credit ->
+                viewModel.dismissPersonDetails()
+                viewModel.openDetails(credit)
+            },
+            onDismiss = { viewModel.dismissPersonDetails() }
+        )
+    }
+}
+
+@Composable
+private fun CrewInfoLine(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = NoirColors.TextTertiary,
+            modifier = Modifier.width(74.dp)
+        )
+        Text(
+            text = value,
+            fontSize = 12.5.sp,
+            color = Color(0xFFE4E4E7),
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun CastCard(
+    member: CastMember,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(106.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(NoirColors.Card)
+            .border(0.75.dp, NoirColors.Border, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(3f / 4f)
+                .background(NoirColors.Elevated)
+        ) {
+            NoirAsyncImage(
+                url = member.profileUrl,
+                contentDescription = member.name,
+                contentScale = ContentScale.Crop,
+                fallbackIcon = Icons.Default.Person,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Column(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = member.name,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (member.character.isNotBlank()) {
+                Text(
+                    text = member.character,
+                    fontSize = 10.5.sp,
+                    color = NoirColors.TextTertiary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AllCastCrewSheet(
+    title: String,
+    cast: List<CastMember>,
+    crew: List<CrewMember>,
+    onSelectActor: (CastMember) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = NoirColors.SurfaceSecondary,
+        contentColor = Color.White,
+        dragHandle = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(top = 14.dp, bottom = 20.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 8.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Cast & Crew", style = MaterialTheme.typography.titleLarge)
+                    Text(title, style = MaterialTheme.typography.bodySmall, color = NoirColors.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = NoirColors.TextSecondary)
+                }
+            }
+            HorizontalDivider(color = NoirColors.BorderSubtle, thickness = 0.5.dp)
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(cast, key = { it.id }) { member ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(NoirColors.Card)
+                            .border(0.75.dp, NoirColors.Border, RoundedCornerShape(12.dp))
+                            .clickable(enabled = member.tmdbPersonId != null) { onSelectActor(member) }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(NoirColors.Elevated)
+                        ) {
+                            NoirAsyncImage(
+                                url = member.profileUrl,
+                                contentDescription = member.name,
+                                fallbackIcon = Icons.Default.Person,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(member.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (member.character.isNotBlank()) {
+                                Text(member.character, style = MaterialTheme.typography.bodySmall, color = NoirColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            member.episodeCount?.takeIf { it > 0 }?.let { eps ->
+                                Text("$eps episodes", fontSize = 10.5.sp, color = NoirColors.TextTertiary)
+                            }
+                        }
+                    }
+                }
+                if (crew.isNotEmpty()) {
+                    item(key = "crew_sep") {
+                        Text(
+                            text = "KEY CREW",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NoirColors.TextTertiary,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(crew.take(20), key = { it.id }) { cm ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(NoirColors.Card)
+                                .border(0.75.dp, NoirColors.BorderSubtle, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(cm.name, style = MaterialTheme.typography.bodyMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            MediaBadge(cm.job, tone = BadgeTone.MUTED)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PersonDetailsSheet(
+    person: PersonDetails?,
+    isLoading: Boolean,
+    onSelectCredit: (MediaItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accent = LocalNoirAccent.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = NoirColors.SurfaceSecondary,
+        contentColor = Color.White,
+        dragHandle = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .heightIn(min = 240.dp, max = 600.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(top = 14.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = person?.name ?: "Actor Profile",
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = NoirColors.TextSecondary)
+                }
+            }
+            HorizontalDivider(color = NoirColors.BorderSubtle, thickness = 0.5.dp)
+
+            if (isLoading || person == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(200.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = accent, strokeWidth = 2.5.dp)
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(96.dp)
+                            .aspectRatio(3f / 4f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(NoirColors.Card)
+                            .border(0.75.dp, NoirColors.Border, RoundedCornerShape(14.dp))
+                    ) {
+                        NoirAsyncImage(
+                            url = person.profileUrl,
+                            contentDescription = person.name,
+                            fallbackIcon = Icons.Default.Person,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        person.knownForDepartment?.let { dept ->
+                            MediaBadge(dept, tone = BadgeTone.ACCENT)
+                        }
+                        person.birthday?.let { dob ->
+                            Text("Born: $dob", style = MaterialTheme.typography.bodySmall, color = NoirColors.TextSecondary)
+                        }
+                        person.placeOfBirth?.let { place ->
+                            Text(place, style = MaterialTheme.typography.bodySmall, color = NoirColors.TextTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+
+                if (person.biography.isNotBlank()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(NoirColors.Card)
+                            .border(0.75.dp, NoirColors.Border, RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text("Biography", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = person.biography,
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                            color = Color(0xFFD4D4D8)
+                        )
+                    }
+                }
+
+                if (person.knownForCredits.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Known For",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(horizontal = 18.dp)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(person.knownForCredits, key = { "pcredit_${it.id}" }) { credit ->
+                                NoirPosterCard(
+                                    item = credit,
+                                    width = 118.dp,
+                                    onClick = { onSelectCredit(credit) }
+                                )
+                            }
                         }
                     }
                 }
