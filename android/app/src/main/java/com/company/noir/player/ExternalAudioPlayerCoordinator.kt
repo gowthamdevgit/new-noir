@@ -275,6 +275,8 @@ class ExternalAudioPlayerCoordinator(
                 Player.STATE_READY -> {
                     isSecondaryBuffering = false
                     _seekStatusMessage.value = null
+                    // Mute primary embedded audio ONLY NOW that external audio is genuinely ready to play!
+                    NoirMediaSourceFactory.mutePrimaryAudioOnly(primaryPlayer)
                     val videoPos = primaryPlayer.currentPosition.coerceAtLeast(0L)
                     val targetAudio = mapVideoToAudioStreamPos(videoPos)
                     val audioDur = secondaryAudioPlayer.duration.takeIf { it > 0L }
@@ -334,15 +336,20 @@ class ExternalAudioPlayerCoordinator(
                 "Secondary audio error code=${error.errorCodeName} msg=$msg cause=${error.cause?.message} pos=${secondaryAudioPlayer.currentPosition} dur=${secondaryAudioPlayer.duration}",
                 error
             )
-            _audioTelemetry.value = _audioTelemetry.value.copy(audioError = msg)
+            // Roll back safely: restore working original audio so the user is NEVER left with silent video!
+            isDualModeActive = false
+            isSecondaryBuffering = false
             _seekStatusMessage.value = null
+            _audioTelemetry.value = _audioTelemetry.value.copy(audioError = msg, isDualClockActive = false)
+            NoirMediaSourceFactory.restorePrimaryAudio(primaryPlayer, targetLanguage)
             if (pausedByAudioBuffering && userWantsPlay) {
                 pausedByAudioBuffering = false
                 if (!primaryPlayer.isPlaying && primaryPlayer.playWhenReady) {
                     primaryPlayer.play()
                 }
             }
-            onDualAudioErrorCallback?.invoke(msg)
+            android.util.Log.w("NOIR_AUDIO_FALLBACK", "Restored primary audio after external audio failure: ${error.errorCodeName}")
+            onDualAudioErrorCallback?.invoke("External audio failed (${error.errorCodeName}). Restored original audio.")
         }
     }
 
@@ -446,8 +453,8 @@ class ExternalAudioPlayerCoordinator(
 
         resetTelemetry(isDual = true)
 
-        // Disable ONLY the primary video's embedded audio track; keep secondary audio renderer active.
-        NoirMediaSourceFactory.mutePrimaryAudioOnly(primaryPlayer)
+        // Do NOT mute primary embedded audio here — wait until secondary audio reaches STATE_READY
+        // so the user is never left with silent video if the external audio fails to parse or load.
 
         val audioSource = NoirMediaSourceFactory.buildAudioOnlyMediaSource(
             context = context,

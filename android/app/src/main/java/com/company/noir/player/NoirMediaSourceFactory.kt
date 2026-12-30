@@ -239,6 +239,10 @@ object NoirMediaSourceFactory {
         val videoSourceFactory = DefaultMediaSourceFactory(videoDataSourceFactory)
 
         val videoItemBuilder = ExoMediaItem.Builder().setUri(Uri.parse(videoUrl))
+        inferAdaptiveMimeType(videoUrl)?.let { mime ->
+            android.util.Log.i("NOIR_MEDIA_DETECT", "Primary MIME inferred=$mime")
+            videoItemBuilder.setMimeType(mime)
+        }
         if (subtitle != null && subtitle.url.isNotBlank()) {
             val mime = when {
                 subtitle.url.contains(".vtt", true) -> MimeTypes.TEXT_VTT
@@ -265,10 +269,38 @@ object NoirMediaSourceFactory {
     ): MediaSource {
         val dataSourceFactory = customDataSourceFactory ?: createDataSourceFactory(context, audioHeaders)
         val audioSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-        val rawAudioSource = audioSourceFactory.createMediaSource(
-            ExoMediaItem.fromUri(Uri.parse(audioUrl))
-        )
+        val itemBuilder = ExoMediaItem.Builder().setUri(Uri.parse(audioUrl))
+        inferAdaptiveMimeType(audioUrl)?.let { mime ->
+            android.util.Log.i("NOIR_MEDIA_DETECT", "External audio MIME inferred=$mime")
+            itemBuilder.setMimeType(mime)
+        }
+        val rawAudioSource = audioSourceFactory.createMediaSource(itemBuilder.build())
         return FilteringMediaSource(rawAudioSource, C.TRACK_TYPE_AUDIO)
+    }
+
+    /**
+     * Infers adaptive streaming MIME type from path OR query parameters (handles signed URLs
+     * and extensionless proxy endpoints containing format hints like `/hls` or `type=m3u8`).
+     */
+    fun inferAdaptiveMimeType(rawUrl: String): String? {
+        val lower = rawUrl.lowercase(Locale.US)
+        val pathOnly = lower.substringBefore('?')
+        val query = lower.substringAfter('?', "")
+        return when {
+            pathOnly.endsWith(".m3u8") ||
+                pathOnly.endsWith(".m3u") ||
+                pathOnly.contains("/m3u8") ||
+                pathOnly.contains("/hls/") ||
+                query.contains("m3u8") ||
+                query.contains("format=hls") ||
+                query.contains("type=hls") -> MimeTypes.APPLICATION_M3U8
+            pathOnly.endsWith(".mpd") ||
+                pathOnly.contains("/mpd") ||
+                pathOnly.contains("/dash/") ||
+                query.contains("format=dash") ||
+                query.contains("type=dash") -> MimeTypes.APPLICATION_MPD
+            else -> null
+        }
     }
 
     fun createDataSourceFactory(

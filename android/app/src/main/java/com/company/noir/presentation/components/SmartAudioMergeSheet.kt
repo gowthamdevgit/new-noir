@@ -390,6 +390,11 @@ private fun ExternalAudioModalContent(
                     onCancel = onCancelPreparation,
                     onPlayWhenReady = {
                         selectedCandidate?.let { onApplyPreparedNow(it, prepState) }
+                    },
+                    onStreamDirectly = {
+                        selectedCandidate?.let {
+                            onMergeAndPlay(it, SmartAudioMergeMode.DIRECT_STREAM, targetLang, prepState.selectedTrack?.id, true)
+                        }
                     }
                 )
             }
@@ -798,7 +803,8 @@ private fun PreparationProgressCard(
     prepState: ExternalAudioPrepState,
     accent: Color,
     onCancel: () -> Unit,
-    onPlayWhenReady: () -> Unit
+    onPlayWhenReady: () -> Unit,
+    onStreamDirectly: () -> Unit = {}
 ) {
     val pct = (prepState.progressFraction.coerceIn(0f, 1f) * 100).toInt()
     val isFailed = prepState.phase == AudioPrepPhase.FAILED
@@ -840,6 +846,16 @@ private fun PreparationProgressCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Default.WarningAmber, null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
                     Text(prepState.errorMessage ?: "Unable to prepare audio stream.", fontSize = 12.sp, color = Color(0xFFFECACA))
+                }
+                if ("Stream Directly" in prepState.suggestedFallbacks) {
+                    Button(
+                        onClick = onStreamDirectly,
+                        colors = ButtonDefaults.buttonColors(containerColor = accent),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().height(38.dp)
+                    ) {
+                        Text("Stream Directly (No Offline Save)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             } else {
                 LinearProgressIndicator(

@@ -437,6 +437,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var activeOttFilterJob: Job? = null
     private var activeOttSearchJob: Job? = null
     private var activeAudioPrepJob: Job? = null
+    private var activeAudioInspectJob: Job? = null
     private var activeAudioSyncJob: Job? = null
     private var cachedVerifiedTamilDubbed: List<MediaItem> = emptyList()
     private var lastClearedContinueWatching: List<WatchProgress> = emptyList()
@@ -2148,16 +2149,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun inspectExternalAudioCandidate(audioStream: StreamSource) {
         val cur = _playerSession.value ?: return
         if (cur.isLive) return
-        activeAudioPrepJob?.cancel()
-        repository.audioExtractionEngine.resetState(
-            mode = settings.value.preferredSmartAudioMode,
-            targetLanguage = settings.value.preferredAudioLanguage.ifBlank { "Tamil" }
-        )
-        activeAudioPrepJob = viewModelScope.launch {
+        // NEVER cancel an active extraction/download just because the user opened/scrolled the drawer
+        // or inspected another candidate source! Keep inspection on its own dedicated job.
+        activeAudioInspectJob?.cancel()
+        val isExtractionRunning = activeAudioPrepJob?.isActive == true
+        if (!isExtractionRunning) {
+            val currentPhase = audioPrepState.value.phase
+            val isTerminalOrIdle = currentPhase == AudioPrepPhase.IDLE ||
+                currentPhase == AudioPrepPhase.FAILED ||
+                currentPhase == AudioPrepPhase.CANCELLED
+            if (isTerminalOrIdle) {
+                repository.audioExtractionEngine.resetState(
+                    mode = settings.value.preferredSmartAudioMode,
+                    targetLanguage = settings.value.preferredAudioLanguage.ifBlank { "Tamil" }
+                )
+            }
+        }
+        activeAudioInspectJob = viewModelScope.launch {
             val inspected = repository.audioExtractionEngine.inspectSourceTracks(audioStream)
             NoirLogger.i(
                 NoirLogger.TAG_AUDIO_EXTRACT,
-                "Inspected candidate tracks count=${inspected.tracks.size}",
+                "Inspected candidate tracks count=${inspected.tracks.size} (extractionRunning=$isExtractionRunning)",
                 audioStream.url
             )
         }
@@ -2300,9 +2312,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun cancelAudioPreparation() {
+    fun cancelAudioPreparation(reason: String = "USER_CANCELLED") {
         activeAudioPrepJob?.cancel()
-        repository.audioExtractionEngine.cancelActiveExtraction()
+        repository.audioExtractionEngine.cancelActiveExtraction(reason)
     }
 
     fun markExternalAudioVerified(verified: Boolean, codecBadge: String? = null) {
@@ -2401,7 +2413,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!sessionGuard.isCurrent(sessionId)) return
         activeAudioPrepJob?.cancel()
         activeAudioSyncJob?.cancel()
-        repository.audioExtractionEngine.cancelActiveExtraction()
+        repository.audioExtractionEngine.cancelActiveExtraction("SOURCE_CHANGED")
         repository.audioCacheManager.setProtectedActiveCacheId(null)
         NoirLogger.i(NoirLogger.TAG_AUDIO_SOURCE, "Resetting to original embedded audio session=$sessionId pos=${currentPositionMs}ms")
         _playerSession.update { session ->
@@ -2630,7 +2642,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeAudioPrepJob?.cancel()
         activeAudioSyncJob?.cancel()
         repository.torrentEngine.stopStreamingSession()
-        repository.audioExtractionEngine.cancelActiveExtraction()
+        repository.audioExtractionEngine.cancelActiveExtraction("PLAYER_RELEASED")
         repository.audioCacheManager.setProtectedActiveCacheId(null)
         sessionGuard.endSession(prevId)
         _resumePrompt.value = null

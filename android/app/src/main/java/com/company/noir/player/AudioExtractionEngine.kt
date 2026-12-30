@@ -93,7 +93,15 @@ data class ExternalAudioPrepState(
     val isProgressiveLiveStream: Boolean = false,
     val progressiveDataSourceFactory: DataSource.Factory? = null,
     val errorMessage: String? = null,
-    val suggestedFallbacks: List<String> = emptyList()
+    val suggestedFallbacks: List<String> = emptyList(),
+    val jobId: String = "",
+    val samplesProcessed: Long = 0L,
+    val writtenBytes: Long = 0L,
+    val retryCount: Int = 0,
+    val lastProgressEpochMs: Long = 0L,
+    val isLanguageConfirmed: Boolean = false,
+    val isOutputGrowing: Boolean = false,
+    val activityLog: List<String> = emptyList()
 )
 
 data class InspectedAudioContainer(
@@ -249,18 +257,25 @@ class AudioExtractionEngine(
         )
     }
 
-    fun cancelActiveExtraction() {
+    fun cancelActiveExtraction(reason: String = "USER_CANCELLED") {
         cancelRequested = true
         _prepState.update {
             if (it.phase != AudioPrepPhase.IDLE && it.phase != AudioPrepPhase.READY) {
+                val ts = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date())
                 it.copy(
                     phase = AudioPrepPhase.CANCELLED,
-                    stepMessage = "Audio preparation cancelled.",
-                    isReadyToPlay = false
+                    stepMessage = "Audio preparation cancelled ($reason).",
+                    isReadyToPlay = false,
+                    activityLog = (it.activityLog + "$ts  Cancelled ($reason)").takeLast(30)
                 )
             } else it
         }
-        NoirLogger.i(NoirLogger.TAG_AUDIO_EXTRACT, "Cancelled active audio extraction")
+        android.util.Log.i("NOIR_AUDIO_CANCEL", "Cancelled active audio extraction reason=$reason job=${_prepState.value.jobId}")
+    }
+
+    private fun appendLogEvent(existing: List<String>, message: String): List<String> {
+        val ts = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date())
+        return (existing + "$ts  $message").takeLast(30)
     }
 
     suspend fun inspectSourceTracks(
@@ -647,18 +662,42 @@ class AudioExtractionEngine(
         }
 
         // Determine effective mode for AUTOMATIC
-        // Never route HLS/DASH playlists (.m3u8 / .mpd / #EXTM3U) into progressive extractor sniffing
-        // (MatroskaExtractor / Mp4Extractor). Media3's HlsMediaSource/DashMediaSource handles
-        // EXT-X-MEDIA renditions, signed URLs, relative segments, and discontinuities natively.
         val isHlsOrDashUrl = inspection.isHlsOrDash ||
             resolvedUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true) ||
             resolvedUrl.substringBefore('?').endsWith(".mpd", ignoreCase = true)
+
+        // Never silently replace DOWNLOAD_AUDIO_ONLY or PROGRESSIVE_EXTRACT with DIRECT_STREAM!
+        // Only AUTO picks DIRECT_STREAM automatically; explicit download/extract requests on
+        // adaptive playlists fail clearly so the user chooses before switching methods.
+        if (isHlsOrDashUrl &&
+            (requestedMode == SmartAudioMergeMode.DOWNLOAD_AUDIO_ONLY ||
+                requestedMode == SmartAudioMergeMode.PROGRESSIVE_EXTRACT)
+        ) {
+            android.util.Log.w(
+                "NOIR_AUDIO_SESSION",
+                "Refusing silent downgrade: requested=$requestedMode on HLS/DASH source (lang=$targetLanguage)"
+            )
+            val fail = _prepState.value.copy(
+                phase = AudioPrepPhase.FAILED,
+                resolvedEffectiveMode = requestedMode,
+                discoveredTracks = discoveredInfos,
+                selectedTrack = chosenInfo,
+                audioCodec = chosenInfo?.codec,
+                audioChannels = chosenInfo?.channels,
+                stepMessage = "Offline extraction unavailable for HLS/DASH.",
+                errorMessage = "Adaptive HLS/DASH playlists cannot be saved as a single offline file with the current extractor. Tap 'Stream Directly' to play live $targetLanguage audio, or pick a direct MP4/MKV source to extract & save.",
+                suggestedFallbacks = listOf("Stream Directly", "Choose Another Audio Source", "Select Local Audio"),
+                activityLog = appendLogEvent(_prepState.value.activityLog, "Requested $requestedMode unsupported on HLS/DASH; user confirmation required")
+            )
+            _prepState.value = fail
+            return@withContext fail
+        }
 
         val effectiveMode = when {
             isHlsOrDashUrl -> {
                 android.util.Log.i(
                     "NOIR_HLS_AUDIO",
-                    "Routing HLS/DASH source to Media3 adaptive DIRECT_STREAM (requested=$requestedMode lang=$targetLanguage)"
+                    "AUTO selected Media3 adaptive DIRECT_STREAM for HLS/DASH (lang=$targetLanguage)"
                 )
                 SmartAudioMergeMode.DIRECT_STREAM
             }

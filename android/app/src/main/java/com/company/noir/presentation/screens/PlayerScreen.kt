@@ -118,6 +118,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -568,6 +569,17 @@ fun PlayerScreen(
         }
     }
 
+    // Live state holders so Player.Listener inside DisposableEffect NEVER reads stale closures
+    // after Merge & Play increments sourceVersion without recreating ExoPlayer.
+    val latestHasExternalAudio by rememberUpdatedState(hasExternalAudio)
+    val latestCurrentSession by rememberUpdatedState(currentSession)
+    val latestAudioOffsetMs by rememberUpdatedState(audioOffsetMs)
+    val latestPlaybackSpeed by rememberUpdatedState(playbackSpeed)
+
+    // Guard against recursive fallback rebuilds for the same merge sourceVersion
+    var lastFallbackSourceVersion by remember(sessionId) { mutableIntStateOf(-1) }
+    val latestFallbackVersion by rememberUpdatedState(lastFallbackSourceVersion)
+
     // Listener + Lifecycle + Cleanup (single listener attached to single ExoPlayer)
     DisposableEffect(exoPlayer, sessionId) {
         val listener = object : Player.Listener {
@@ -659,42 +671,51 @@ fun PlayerScreen(
                 if (viewModel.playerSession.value?.playbackSessionId != sessionId) return
                 val refs = NoirMediaSourceFactory.inspectEmbeddedAudioTracks(tracks)
 
-                if (hasExternalAudio) {
-                    if (!audioCoordinator.isDualModeActive && currentSession.effectiveAudioUrl != null) {
+                if (latestHasExternalAudio) {
+                    val liveSession = latestCurrentSession
+                    if (!audioCoordinator.isDualModeActive && liveSession.effectiveAudioUrl != null) {
                         val selectedExt = NoirMediaSourceFactory.ensurePlayableExternalTrackSelected(
                             player = exoPlayer,
                             tracks = tracks,
-                            targetLanguage = currentSession.externalAudioLanguage
+                            targetLanguage = liveSession.externalAudioLanguage
                                 ?: settings.preferredAudioLanguage.ifBlank { "Tamil" }
                         )
-                        if (refs.isEmpty() || (selectedExt == null && refs.none { it.isSupported })) {
-                            NoirLogger.w(
-                                NoirLogger.TAG_AUDIO_MERGE,
-                                "Merged mode yielded 0 playable external audio tracks; promoting to CoordinatedDualClock fallback"
+                        // CRITICAL: Do NOT trigger fallback on initial empty tracks emitted ~4ms after prepare()!
+                        // Wait until the media actually finishes preparing (STATE_READY) and exposes real track groups.
+                        val mediaReady = exoPlayer.playbackState == Player.STATE_READY && tracks.groups.isNotEmpty()
+                        val alreadyFellBack = latestFallbackVersion == liveSession.sourceVersion
+                        if (mediaReady && !alreadyFellBack && (refs.isEmpty() || (selectedExt == null && refs.none { it.isSupported }))) {
+                            lastFallbackSourceVersion = liveSession.sourceVersion
+                            android.util.Log.w(
+                                "NOIR_AUDIO_FALLBACK",
+                                "Confirmed 0 playable external tracks at STATE_READY (v=${liveSession.sourceVersion}); promoting to DualClock"
                             )
                             val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                            val keepPlaying = exoPlayer.playWhenReady
                             val videoSource = NoirMediaSourceFactory.buildPrimaryMediaSource(
                                 context = context,
-                                videoUrl = currentSession.primaryStream.url.orEmpty(),
-                                videoHeaders = currentSession.primaryStream.headers,
-                                subtitle = selectedSubtitle
+                                videoUrl = liveSession.primaryStream.url.orEmpty(),
+                                videoHeaders = liveSession.primaryStream.headers,
+                                subtitle = selectedSubtitle,
+                                customDataSourceFactory = liveSession.torrentVideoDataSourceFactory
                             )
                             exoPlayer.setMediaSource(videoSource, curPos)
                             exoPlayer.prepare()
+                            exoPlayer.playWhenReady = keepPlaying
                             audioCoordinator.configureDualClockExternalAudio(
-                                audioUri = currentSession.effectiveAudioUrl!!,
-                                audioHeaders = currentSession.effectiveAudioHeaders,
-                                customDataSourceFactory = currentSession.progressiveAudioDataSourceFactory,
-                                preferredLanguage = currentSession.externalAudioLanguage
+                                audioUri = liveSession.effectiveAudioUrl!!,
+                                audioHeaders = liveSession.effectiveAudioHeaders,
+                                customDataSourceFactory = liveSession.progressiveAudioDataSourceFactory,
+                                preferredLanguage = liveSession.externalAudioLanguage
                                     ?: settings.preferredAudioLanguage.ifBlank { "Tamil" },
                                 initialVideoPositionMs = curPos,
-                                delayOffsetMs = audioOffsetMs,
-                                windowStartBaseMs = currentSession.preparedWindowBaseOffsetMs,
-                                playbackSpeed = playbackSpeed,
-                                shouldPlay = isPlaying,
+                                delayOffsetMs = latestAudioOffsetMs,
+                                windowStartBaseMs = liveSession.preparedWindowBaseOffsetMs,
+                                playbackSpeed = latestPlaybackSpeed,
+                                shouldPlay = keepPlaying,
                                 onError = { err -> compatibilityWarning = err }
                             )
-                        } else {
+                        } else if (selectedExt != null) {
                             compatibilityWarning = null
                         }
                     }
@@ -734,7 +755,7 @@ fun PlayerScreen(
                 canSeek = isSeekableNow && hasSeekCmd
                 android.util.Log.d(
                     "NOIR_PLAYER_TIMELINE",
-                    "TimelineChanged reason=$reason periods=${timeline.periodCount} dur=${exoPlayer.duration} seekable=$isSeekableNow hasSeekCmd=$hasSeekCmd canSeek=$canSeek extAudio=$hasExternalAudio dual=${audioCoordinator.isDualModeActive}"
+                    "TimelineChanged reason=$reason periods=${timeline.periodCount} dur=${exoPlayer.duration} seekable=$isSeekableNow hasSeekCmd=$hasSeekCmd canSeek=$canSeek extAudio=$latestHasExternalAudio dual=${audioCoordinator.isDualModeActive}"
                 )
             }
 
@@ -753,7 +774,7 @@ fun PlayerScreen(
                     }
                     android.util.Log.i(
                         "NOIR_SEEK_RESULT",
-                        "Seek confirmed reason=$reason ${oldPosition.positionMs}ms -> ${settled}ms extAudio=$hasExternalAudio"
+                        "Seek confirmed reason=$reason ${oldPosition.positionMs}ms -> ${settled}ms extAudio=$latestHasExternalAudio dual=${audioCoordinator.isDualModeActive}"
                     )
                 }
             }
@@ -770,18 +791,20 @@ fun PlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 if (viewModel.playerSession.value?.playbackSessionId != sessionId) return
+                val liveSession = latestCurrentSession
                 android.util.Log.e(
                     "NOIR_PLAYER_ERROR",
-                    "Primary error code=${error.errorCodeName} pos=${exoPlayer.currentPosition} dur=${exoPlayer.duration} seekable=${exoPlayer.isCurrentMediaItemSeekable} extAudio=$hasExternalAudio dual=${audioCoordinator.isDualModeActive} cause=${error.cause?.message}",
+                    "Primary error code=${error.errorCodeName} pos=${exoPlayer.currentPosition} dur=${exoPlayer.duration} seekable=${exoPlayer.isCurrentMediaItemSeekable} extAudio=$latestHasExternalAudio dual=${audioCoordinator.isDualModeActive} cause=${error.cause?.message}",
                     error
                 )
                 // If MergingMediaSource failed (e.g., IllegalMergeException period mismatch on Source 2),
-                // automatically promote to CoordinatedDualClock so primary video keeps playing with audio!
-                if (hasExternalAudio && !audioCoordinator.isDualModeActive && !currentSession.primaryStream.url.isNullOrBlank()) {
-                    NoirLogger.w(
-                        NoirLogger.TAG_AUDIO_MERGE,
-                        "Single merged merge failed (${error.errorCodeName}); promoting to Dual-Clock External Audio",
-                        currentSession.effectiveAudioUrl
+                // promote ONCE per sourceVersion to Dual-Clock so primary video keeps playing (no recursive loop!).
+                val alreadyFellBack = latestFallbackVersion == liveSession.sourceVersion
+                if (latestHasExternalAudio && !audioCoordinator.isDualModeActive && !alreadyFellBack && !liveSession.primaryStream.url.isNullOrBlank()) {
+                    lastFallbackSourceVersion = liveSession.sourceVersion
+                    android.util.Log.w(
+                        "NOIR_AUDIO_FALLBACK",
+                        "Single merged error (${error.errorCodeName}) v=${liveSession.sourceVersion}; promoting once to DualClock"
                     )
                     val resumePos = exoPlayer.currentPosition.coerceAtLeast(positionMs)
                     val keepPlaying = exoPlayer.playWhenReady
