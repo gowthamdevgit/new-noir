@@ -215,10 +215,10 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
             modifier = Modifier
                 .fillMaxSize()
                 .background(NoirColors.Background),
-            enterTransition = { fadeIn(animationSpec = NoirMotion.navTween(reducedMotion)) },
-            exitTransition = { fadeOut(animationSpec = NoirMotion.quickTween(reducedMotion)) },
-            popEnterTransition = { fadeIn(animationSpec = NoirMotion.navTween(reducedMotion)) },
-            popExitTransition = { fadeOut(animationSpec = NoirMotion.quickTween(reducedMotion)) }
+            enterTransition = { fadeIn(animationSpec = NoirMotion.navTween(if (reducedMotion) 0 else NoirMotion.NAV_MS)) },
+            exitTransition = { fadeOut(animationSpec = NoirMotion.quickTween(if (reducedMotion) 0 else NoirMotion.ICON_MS)) },
+            popEnterTransition = { fadeIn(animationSpec = NoirMotion.navTween(if (reducedMotion) 0 else NoirMotion.NAV_MS)) },
+            popExitTransition = { fadeOut(animationSpec = NoirMotion.quickTween(if (reducedMotion) 0 else NoirMotion.ICON_MS)) }
         ) {
             composable(NoirRoutes.HOME) {
                 HomeScreen(
@@ -428,7 +428,7 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
 
         AnimatedVisibility(
             visible = currentRoute in NoirRoutes.PRIMARY_TABS,
-            enter = fadeIn(NoirMotion.quickTween(reducedMotion)) + slideInVertically(NoirMotion.sheetSpring(reducedMotion)) { it / 2 },
+            enter = fadeIn(NoirMotion.quickTween(if (reducedMotion) 0 else NoirMotion.ICON_MS)) + slideInVertically(if (reducedMotion) tween(0) else NoirMotion.sheetSpring()) { it / 2 },
             exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {

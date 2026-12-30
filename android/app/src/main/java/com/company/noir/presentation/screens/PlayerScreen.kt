@@ -301,6 +301,11 @@ fun PlayerScreen(
     var technicalErrorDetails by remember(sessionId) { mutableStateOf<String?>(null) }
     var lifecycleState by remember(sessionId) { mutableStateOf(currentSession.lifecycleState) }
     var positionMs by remember(sessionId) { mutableLongStateOf(currentSession.initialPositionMs) }
+    var sliderPositionMs by remember(sessionId) { mutableLongStateOf(currentSession.initialPositionMs) }
+    var isUserDragging by remember(sessionId) { mutableStateOf(false) }
+    var pendingSeekPositionMs by remember(sessionId) { mutableStateOf<Long?>(null) }
+    var canSeek by remember(sessionId) { mutableStateOf(false) }
+    var seekRequestCounter by remember(sessionId) { mutableLongStateOf(0L) }
     var bufferedPositionMs by remember(sessionId) { mutableLongStateOf(0L) }
     var durationMs by remember(sessionId) { mutableLongStateOf(0L) }
     var videoNaturalRatio by remember(sessionId) { mutableStateOf<Float?>(null) }
@@ -722,11 +727,14 @@ fun PlayerScreen(
 
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
                 if (viewModel.playerSession.value?.playbackSessionId != sessionId) return
-                val canSeek = exoPlayer.isCurrentMediaItemSeekable
+                val validDur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+                if (validDur > 0L) durationMs = validDur
+                val isSeekableNow = exoPlayer.isCurrentMediaItemSeekable
                 val hasSeekCmd = exoPlayer.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                canSeek = isSeekableNow && hasSeekCmd
                 android.util.Log.d(
-                    "NOIR_AUDIO_TIMELINE",
-                    "TimelineChanged reason=$reason periods=${timeline.periodCount} dur=${exoPlayer.duration} seekable=$canSeek hasSeekCmd=$hasSeekCmd extAudio=$hasExternalAudio dual=${audioCoordinator.isDualModeActive}"
+                    "NOIR_PLAYER_TIMELINE",
+                    "TimelineChanged reason=$reason periods=${timeline.periodCount} dur=${exoPlayer.duration} seekable=$isSeekableNow hasSeekCmd=$hasSeekCmd canSeek=$canSeek extAudio=$hasExternalAudio dual=${audioCoordinator.isDualModeActive}"
                 )
             }
 
@@ -736,17 +744,27 @@ fun PlayerScreen(
                 reason: Int
             ) {
                 if (viewModel.playerSession.value?.playbackSessionId != sessionId) return
-                android.util.Log.d(
-                    "NOIR_AUDIO_TIMESTAMP",
-                    "Discontinuity reason=$reason ${oldPosition.positionMs}ms -> ${newPosition.positionMs}ms extAudio=$hasExternalAudio"
-                )
+                if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                    val settled = newPosition.positionMs.coerceAtLeast(0L)
+                    pendingSeekPositionMs = null
+                    if (!isUserDragging) {
+                        positionMs = settled
+                        sliderPositionMs = settled
+                    }
+                    android.util.Log.i(
+                        "NOIR_SEEK_RESULT",
+                        "Seek confirmed reason=$reason ${oldPosition.positionMs}ms -> ${settled}ms extAudio=$hasExternalAudio"
+                    )
+                }
             }
 
             override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
                 if (viewModel.playerSession.value?.playbackSessionId != sessionId) return
+                val hasSeekCmd = availableCommands.contains(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                canSeek = exoPlayer.isCurrentMediaItemSeekable && hasSeekCmd
                 android.util.Log.d(
-                    "NOIR_AUDIO_TIMELINE",
-                    "CommandsChanged canSeek=${availableCommands.contains(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)}"
+                    "NOIR_PLAYER_TIMELINE",
+                    "CommandsChanged hasSeekCmd=$hasSeekCmd seekable=${exoPlayer.isCurrentMediaItemSeekable} canSeek=$canSeek"
                 )
             }
 
@@ -959,6 +977,14 @@ fun PlayerScreen(
         }
     }
 
+    // Bounded timeout so pendingSeekPositionMs never sticks permanently
+    LaunchedEffect(pendingSeekPositionMs) {
+        if (pendingSeekPositionMs != null) {
+            delay(3_000L)
+            pendingSeekPositionMs = null
+        }
+    }
+
     // Smooth timeline tick, Dual-Clock drift lock, & periodic history persistence
     LaunchedEffect(exoPlayer, sessionId, audioOffsetMs, playbackError, isLive) {
         var tick = 0
@@ -966,10 +992,16 @@ fun PlayerScreen(
             if (playbackError == null) {
                 val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val curBuf = exoPlayer.bufferedPosition.coerceAtLeast(curPos)
-                val curDur = exoPlayer.duration.coerceAtLeast(0L)
-                positionMs = curPos
+                val rawDur = exoPlayer.duration
+                val curDur = if (rawDur != C.TIME_UNSET && rawDur > 0L) rawDur else durationMs
+                if (!isUserDragging && pendingSeekPositionMs == null) {
+                    positionMs = curPos
+                    sliderPositionMs = curPos
+                }
                 bufferedPositionMs = curBuf
-                durationMs = curDur
+                if (curDur > 0L) durationMs = curDur
+                canSeek = exoPlayer.isCurrentMediaItemSeekable &&
+                    exoPlayer.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                 if (hasExternalAudio && audioCoordinator.isDualModeActive) {
                     audioCoordinator.tickSyncLock()
                 }
@@ -1074,9 +1106,25 @@ fun PlayerScreen(
 
     fun seekToSafe(targetMs: Long) {
         if (isLive) return
-        val maxDur = durationMs.takeIf { it > 0L } ?: targetMs.coerceAtLeast(0L)
-        val clamped = targetMs.coerceIn(0L, maxDur)
+        val reqId = ++seekRequestCounter
+        val hasValidDur = durationMs > 0L
+        val clamped = if (hasValidDur) targetMs.coerceIn(0L, durationMs) else targetMs.coerceAtLeast(0L)
         val keepPlaying = exoPlayer.playWhenReady
+        pendingSeekPositionMs = clamped
+        sliderPositionMs = clamped
+        positionMs = clamped
+        android.util.Log.i(
+            "NOIR_SEEK_REQUEST",
+            "req=$reqId session=$sessionId cur=${exoPlayer.currentPosition}ms target=${clamped}ms dur=${durationMs}ms canSeek=$canSeek extAudio=$hasExternalAudio keepPlaying=$keepPlaying"
+        )
+        if (!exoPlayer.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) {
+            pendingSeekPositionMs = null
+            com.company.noir.presentation.components.NoirTopNotificationManager.warning(
+                "Seek Unavailable",
+                "This stream does not support seeking right now."
+            )
+            return
+        }
         exoPlayer.seekTo(clamped)
         audioCoordinator.onPrimarySeek(clamped)
         exoPlayer.playWhenReady = keepPlaying
@@ -1087,7 +1135,6 @@ fun PlayerScreen(
                 pendingProgressiveSeekMs = clamped
             }
         }
-        positionMs = clamped
         lastInteractionToken++
     }
 
@@ -2283,7 +2330,7 @@ fun PlayerScreen(
                             buttonSize = 54.dp,
                             iconSize = 28.dp,
                             background = NoirColors.GlassBackground,
-                            onClick = { seekToSafe(positionMs - 10_000L) }
+                            onClick = { seekToSafe((pendingSeekPositionMs ?: positionMs) - 10_000L) }
                         )
                     }
                     PlayerTransportCircleButton(
@@ -2306,7 +2353,7 @@ fun PlayerScreen(
                             buttonSize = 54.dp,
                             iconSize = 28.dp,
                             background = NoirColors.GlassBackground,
-                            onClick = { seekToSafe(positionMs + 10_000L) }
+                            onClick = { seekToSafe((pendingSeekPositionMs ?: positionMs) + 10_000L) }
                         )
                     }
                     if (!isLive && isWideForEpisodeButtons && currentSession.nextEpisode != null) {
@@ -2383,7 +2430,7 @@ fun PlayerScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = TimeFormatters.formatDurationMs(positionMs),
+                                text = TimeFormatters.formatDurationMs(if (isUserDragging || pendingSeekPositionMs != null) sliderPositionMs else positionMs),
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                 color = Color.White,
                                 maxLines = 1,
@@ -2409,10 +2456,21 @@ fun PlayerScreen(
                                     )
                                 }
                                 Slider(
-                                    value = positionMs.coerceIn(0L, safeMax).toFloat(),
-                                    onValueChange = { positionMs = it.toLong(); lastInteractionToken++ },
-                                    onValueChangeFinished = { seekToSafe(positionMs) },
+                                    value = sliderPositionMs.coerceIn(0L, safeMax).toFloat(),
+                                    onValueChange = { value ->
+                                        isUserDragging = true
+                                        sliderPositionMs = value.toLong()
+                                        lastInteractionToken++
+                                    },
+                                    onValueChangeFinished = {
+                                        val target = sliderPositionMs
+                                        pendingSeekPositionMs = target
+                                        isUserDragging = false
+                                        android.util.Log.d("NOIR_SEEK_UI", "Slider released target=${target}ms dur=${durationMs}ms canSeek=$canSeek")
+                                        seekToSafe(target)
+                                    },
                                     valueRange = 0f..safeMax.toFloat(),
+                                    enabled = canSeek && durationMs > 0L,
                                     colors = SliderDefaults.colors(
                                         thumbColor = Color.White,
                                         activeTrackColor = Color.White,

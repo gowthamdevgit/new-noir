@@ -72,6 +72,7 @@ fun NoirGlassSurface(
     borderWidth: Dp = 0.75.dp,
     elevation: Dp = 0.dp,
     showReflection: Boolean = true,
+    contentAlignment: Alignment = Alignment.Center,
     content: @Composable BoxScope.() -> Unit
 ) {
     val shadowMod = if (elevation > 0.dp) {
@@ -117,6 +118,7 @@ fun NoirGlassSurface(
                 } else m
             }
             .border(BorderStroke(borderWidth, borderColor), shape),
+        contentAlignment = contentAlignment,
         content = content
     )
 }
@@ -163,10 +165,12 @@ fun NoirGlassButton(
             },
         shape = shape,
         backgroundColor = backgroundColor,
-        borderColor = borderColor
+        borderColor = borderColor,
+        contentAlignment = Alignment.Center
     ) {
         Box(
-            modifier = Modifier.padding(contentPadding),
+            modifier = Modifier
+                .padding(contentPadding),
             contentAlignment = Alignment.Center
         ) {
             content()
@@ -197,12 +201,17 @@ fun NoirGlassIconButton(
         borderColor = borderColor,
         contentPadding = PaddingValues(0.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = Modifier.size(iconSize)
-        )
+        Box(
+            modifier = Modifier.size(size),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(iconSize)
+            )
+        }
     }
 }
 

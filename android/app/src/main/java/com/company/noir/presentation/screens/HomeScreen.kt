@@ -1339,15 +1339,20 @@ private fun AllOttPlatformsSheet(
             )
 
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 92.dp),
-                contentPadding = PaddingValues(16.dp),
+                columns = GridCells.Fixed(4),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.weight(1f)
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
             ) {
                 gridItems(filtered, key = { "all_ott_${it.providerId}" }) { provider ->
                     val isFav = provider.providerId in favoriteIds
-                    Box(contentAlignment = Alignment.TopEnd) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
                         OttPlatformLogoCard(
                             provider = provider,
                             isFavorite = isFav,

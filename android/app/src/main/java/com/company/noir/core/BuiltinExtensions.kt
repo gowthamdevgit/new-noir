@@ -29,10 +29,12 @@ object BuiltinExtensions {
     )
 
     val NUVIO_REPO_URLS: List<String> = listOf(
+        "https://raw.githubusercontent.com/NuvioPlugin/All-in-One-Nuvio/refs/heads/main/manifest.json",
         "https://raw.githubusercontent.com/Abinanthankv/NuvioRepo/refs/heads/master/manifest.json",
         "https://raw.githubusercontent.com/D3adlyRocket/All-in-One-Nuvio/refs/heads/main/manifest.json",
         "https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json",
         "https://raw.githubusercontent.com/SA7ANI/cb-providers/main/manifest.json",
+        "https://raw.githubusercontent.com/phisher98/phisher-nuvio-providers/refs/heads/main/manifest.json",
         "https://raw.githubusercontent.com/D3adlyRocket/Anime-Nuvio/refs/heads/main/manifest.json",
         "https://raw.githubusercontent.com/ArabibZ/nuvio-providers/master/manifest.json"
     )

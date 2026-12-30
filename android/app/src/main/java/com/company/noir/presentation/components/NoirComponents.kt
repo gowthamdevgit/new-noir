@@ -106,6 +106,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -1638,13 +1639,16 @@ fun CinematicHeroCarousel(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(NoirColors.Background)
             .height(heroHeight)
+            .clipToBounds()
+            .background(NoirColors.Background)
     ) {
         HorizontalPager(
             state = pagerState,
             beyondViewportPageCount = 1,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
         ) { page ->
             val item = items[page]
             val saved = watchlistIds.contains(item.id)
@@ -1655,7 +1659,11 @@ fun CinematicHeroCarousel(
             val imageScale = if (reducedMotion) 1f else 1.04f - (abs(pageOffset) * 0.04f)
             val imageParallaxX = if (reducedMotion) 0f else pageOffset * 48f
 
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+            ) {
                 NoirAsyncImage(
                     url = item.backdropUrl ?: item.posterUrl,
                     contentDescription = item.title,
@@ -1675,11 +1683,12 @@ fun CinematicHeroCarousel(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.48f),
-                                0.25f to Color.Transparent,
-                                0.52f to Color.Black.copy(alpha = 0.24f),
-                                0.78f to Color.Black.copy(alpha = 0.76f),
-                                1f to NoirColors.Background
+                                0.00f to Color.Black.copy(alpha = 0.45f),
+                                0.30f to Color.Transparent,
+                                0.55f to Color.Black.copy(alpha = 0.25f),
+                                0.78f to Color.Black.copy(alpha = 0.70f),
+                                0.90f to Color.Black.copy(alpha = 0.96f),
+                                1.00f to NoirColors.Background
                             )
                         )
                 )
