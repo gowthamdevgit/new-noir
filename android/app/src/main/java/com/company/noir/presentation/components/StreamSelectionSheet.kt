@@ -8,9 +8,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -91,6 +93,7 @@ import com.company.noir.data.model.buildStreamBadges
 import com.company.noir.presentation.theme.LocalNoirAccent
 import com.company.noir.presentation.theme.LocalNoirAccentSoft
 import com.company.noir.presentation.theme.NoirColors
+import com.company.noir.presentation.theme.NoirRadii
 import com.company.noir.presentation.viewmodel.StreamSheetState
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -189,15 +192,16 @@ fun StreamSelectionSheet(
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         containerColor = NoirColors.SurfaceSecondary,
         contentColor = NoirColors.TextPrimary,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        scrimColor = Color.Black.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(topStart = NoirRadii.BottomSheet, topEnd = NoirRadii.BottomSheet),
         dragHandle = {
             Box(
                 modifier = Modifier
-                    .padding(top = 10.dp, bottom = 6.dp)
-                    .width(40.dp)
+                    .padding(top = 12.dp, bottom = 6.dp)
+                    .width(38.dp)
                     .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White.copy(alpha = 0.18f))
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.24f))
             )
         }
     ) {
@@ -270,22 +274,14 @@ fun StreamSelectionSheet(
                         )
                     }
                 }
-                Surface(
+                NoirGlassIconButton(
+                    icon = Icons.Default.Close,
+                    contentDescription = "Close",
                     onClick = onDismiss,
-                    shape = RoundedCornerShape(12.dp),
-                    color = NoirColors.Card,
-                    border = BorderStroke(1.dp, NoirColors.Border),
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close",
-                            tint = NoirColors.TextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
+                    size = 38.dp,
+                    iconSize = 18.dp,
+                    tint = Color.White
+                )
             }
 
             // Primary Action Bar: [ Check All ] [ Available Only ] [ Refresh ]
@@ -308,21 +304,21 @@ fun StreamSelectionSheet(
                         }
                     },
                     enabled = validStreams.isNotEmpty() && !state.isLoading,
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (state.isCheckingAll) NoirColors.ErrorSoft else accent,
+                    shape = CircleShape,
+                    color = if (state.isCheckingAll) NoirColors.ErrorSoft else Color.White,
                     border = if (state.isCheckingAll) BorderStroke(1.dp, NoirColors.Error.copy(alpha = 0.5f)) else null
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (state.isCheckingAll) {
-                            Icon(Icons.Default.Stop, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(15.dp))
-                            Text("Cancel Check", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFF87171), maxLines = 1, softWrap = false)
+                            Icon(Icons.Default.Stop, contentDescription = null, tint = Color(0xFFFF6961), modifier = Modifier.size(15.dp))
+                            Text("Cancel", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFFF6961), maxLines = 1, softWrap = false)
                         } else {
-                            Icon(Icons.Default.NetworkCheck, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                            Text("Check All", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, softWrap = false)
+                            Icon(Icons.Default.NetworkCheck, contentDescription = null, tint = Color.Black, modifier = Modifier.size(15.dp))
+                            Text("Check All", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.Black, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -333,26 +329,26 @@ fun StreamSelectionSheet(
                         onToggleAvailableOnly(!state.availableOnlyFilter)
                     },
                     enabled = validStreams.isNotEmpty(),
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (state.availableOnlyFilter) accentSoft else NoirColors.Card,
-                    border = BorderStroke(1.dp, if (state.availableOnlyFilter) accent else NoirColors.Border)
+                    shape = CircleShape,
+                    color = if (state.availableOnlyFilter) Color.White else NoirColors.Surface,
+                    border = BorderStroke(0.75.dp, if (state.availableOnlyFilter) Color.White else NoirColors.GlassBorder)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.FilterAlt,
                             contentDescription = null,
-                            tint = if (state.availableOnlyFilter) accent else NoirColors.TextSecondary,
+                            tint = if (state.availableOnlyFilter) Color.Black else NoirColors.TextSecondary,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "Available Only",
+                            text = "Available",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (state.availableOnlyFilter) Color.White else NoirColors.TextSecondary,
+                            color = if (state.availableOnlyFilter) Color.Black else NoirColors.TextSecondary,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -362,16 +358,16 @@ fun StreamSelectionSheet(
                 Surface(
                     onClick = onRetrySearch,
                     enabled = !state.isLoading,
-                    shape = RoundedCornerShape(10.dp),
-                    color = NoirColors.Card,
-                    border = BorderStroke(1.dp, NoirColors.Border)
+                    shape = CircleShape,
+                    color = NoirColors.Surface,
+                    border = BorderStroke(0.75.dp, NoirColors.GlassBorder)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, tint = NoirColors.TextSecondary, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
                         Text("Refresh", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, softWrap = false)
                     }
                 }
@@ -379,21 +375,21 @@ fun StreamSelectionSheet(
                 if (state.availableOnlyFilter) {
                     Surface(
                         onClick = { onToggleIncludeUnverified(!state.includeUnverifiedInAvailableOnly) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (state.includeUnverifiedInAvailableOnly) NoirColors.InfoSoft else NoirColors.Card,
+                        shape = CircleShape,
+                        color = if (state.includeUnverifiedInAvailableOnly) NoirColors.InfoSoft else NoirColors.Surface,
                         border = BorderStroke(
                             0.75.dp,
-                            if (state.includeUnverifiedInAvailableOnly) NoirColors.Info.copy(alpha = 0.5f) else NoirColors.Border
+                            if (state.includeUnverifiedInAvailableOnly) NoirColors.Info.copy(alpha = 0.5f) else NoirColors.GlassBorder
                         )
                     ) {
                         Text(
                             text = if (state.includeUnverifiedInAvailableOnly) "+ Unknown" else "Include Unknown",
-                            fontSize = 11.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
-                            color = if (state.includeUnverifiedInAvailableOnly) Color(0xFF7DD3FC) else NoirColors.TextTertiary,
+                            color = if (state.includeUnverifiedInAvailableOnly) Color(0xFF7DD3FC) else NoirColors.TextSecondary,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                         )
                     }
                 }
@@ -563,15 +559,15 @@ fun StreamSelectionSheet(
                             val active = state.activeFilter == f
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (active) Color.White else NoirColors.Card)
-                                    .border(0.75.dp, if (active) Color.White else NoirColors.Border, RoundedCornerShape(8.dp))
+                                    .clip(CircleShape)
+                                    .background(if (active) Color.White else NoirColors.Surface)
+                                    .border(0.75.dp, if (active) Color.White else NoirColors.GlassBorder, CircleShape)
                                     .clickable { onFilterChange(f) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Text(
                                     text = f,
-                                    fontSize = 11.sp,
+                                    fontSize = 11.5.sp,
                                     lineHeight = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (active) Color.Black else NoirColors.TextSecondary,
@@ -758,23 +754,23 @@ fun StreamSelectionSheet(
                         ) {
                             Button(
                                 onClick = onRetrySearch,
-                                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                             ) {
                                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(5.dp))
-                                Text("Retry Search", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                Text("Retry Search", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                             }
                             OutlinedButton(
                                 onClick = onManageProviders,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(0.75.dp, NoirColors.Border),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                                shape = CircleShape,
+                                border = BorderStroke(0.75.dp, NoirColors.GlassBorder),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                             ) {
                                 Icon(Icons.Default.Settings, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(5.dp))
-                                Text("Manage Providers", fontSize = 12.sp, color = Color.White, maxLines = 1, softWrap = false)
+                                Text("Manage Providers", fontSize = 12.5.sp, color = Color.White, maxLines = 1, softWrap = false)
                             }
                         }
                         if (state.statuses.isNotEmpty()) {
@@ -808,7 +804,7 @@ fun StreamSelectionSheet(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(filteredStreams, key = { it.id }) { stream ->
+                        items(filteredStreams, key = { it.id }, contentType = { "stream_source" }) { stream ->
                             StreamSourceCard(
                                 stream = stream,
                                 accent = accent,
@@ -941,7 +937,7 @@ private fun ProviderNoticeCard(notice: ProviderNotice) {
 
 private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun StreamSourceCard(
     stream: StreamSource,
@@ -951,6 +947,8 @@ private fun StreamSourceCard(
     onExternalAudio: () -> Unit
 ) {
     val badges = remember(stream) { buildStreamBadges(stream) }
+    val haptic = LocalHapticFeedback.current
+    var showTechDetails by remember { mutableStateOf(false) }
     val report = stream.healthReport
     val healthState = report?.state ?: when (stream.healthStatus) {
         "ok" -> StreamHealthState.AVAILABLE
@@ -960,85 +958,116 @@ private fun StreamSourceCard(
     }
 
     val (dotColor, statusText, statusTone) = when (healthState) {
-        StreamHealthState.EXCELLENT -> Triple(Color(0xFF22C55E), "Excellent${report?.latencyMs?.let { " · ${it}ms" }.orEmpty()}", BadgeTone.SUCCESS)
-        StreamHealthState.AVAILABLE -> Triple(Color(0xFF22C55E), "Available${report?.latencyMs?.let { " · ${it}ms" }.orEmpty()}", BadgeTone.SUCCESS)
-        StreamHealthState.READY_TO_BUFFER -> Triple(Color(0xFF22C55E), "Ready to Buffer", BadgeTone.SUCCESS)
-        StreamHealthState.PEERS_CONNECTED -> Triple(Color(0xFF22C55E), "Peers Connected", BadgeTone.SUCCESS)
-        StreamHealthState.METADATA_VERIFIED -> Triple(Color(0xFF38BDF8), "Metadata Verified", BadgeTone.INFO)
-        StreamHealthState.P2P_AVAILABLE -> Triple(Color(0xFF38BDF8), "P2P Available", BadgeTone.INFO)
-        StreamHealthState.BUFFERING -> Triple(Color(0xFF38BDF8), "Buffering", BadgeTone.INFO)
-        StreamHealthState.SLOW -> Triple(Color(0xFFEAB308), "Slow${report?.latencyMs?.let { " · ${it}ms" }.orEmpty()}", BadgeTone.WARNING)
+        StreamHealthState.EXCELLENT -> Triple(NoirColors.Success, "Excellent${report?.latencyMs?.let { " · ${it}ms" }.orEmpty()}", BadgeTone.SUCCESS)
+        StreamHealthState.AVAILABLE -> Triple(NoirColors.Success, "Available${report?.latencyMs?.let { " · ${it}ms" }.orEmpty()}", BadgeTone.SUCCESS)
+        StreamHealthState.READY_TO_BUFFER -> Triple(NoirColors.Success, "Ready", BadgeTone.SUCCESS)
+        StreamHealthState.PEERS_CONNECTED -> Triple(NoirColors.Success, "Peers", BadgeTone.SUCCESS)
+        StreamHealthState.METADATA_VERIFIED -> Triple(NoirColors.Info, "Verified", BadgeTone.INFO)
+        StreamHealthState.P2P_AVAILABLE -> Triple(NoirColors.Info, "P2P Ready", BadgeTone.INFO)
+        StreamHealthState.BUFFERING -> Triple(NoirColors.Info, "Buffering", BadgeTone.INFO)
+        StreamHealthState.SLOW -> Triple(NoirColors.Warning, "Slow${report?.latencyMs?.let { " · ${it}ms" }.orEmpty()}", BadgeTone.WARNING)
         StreamHealthState.UNSTABLE -> Triple(Color(0xFFF97316), "Unstable", BadgeTone.WARNING)
         StreamHealthState.STALLED -> Triple(Color(0xFFF97316), "Stalled", BadgeTone.WARNING)
-        StreamHealthState.UNAVAILABLE -> Triple(Color(0xFFEF4444), "Unavailable", BadgeTone.ERROR)
-        StreamHealthState.UNSUPPORTED -> Triple(Color(0xFFEF4444), "Unsupported", BadgeTone.ERROR)
-        StreamHealthState.CHECKING -> Triple(Color(0xFF38BDF8), "Checking...", BadgeTone.INFO)
-        StreamHealthState.UNKNOWN -> Triple(Color(0xFFA1A1AA), "Unknown", BadgeTone.MUTED)
+        StreamHealthState.UNAVAILABLE -> Triple(NoirColors.Error, "Unavailable", BadgeTone.ERROR)
+        StreamHealthState.UNSUPPORTED -> Triple(NoirColors.Error, "Unsupported", BadgeTone.ERROR)
+        StreamHealthState.CHECKING -> Triple(NoirColors.Info, "Checking...", BadgeTone.INFO)
+        StreamHealthState.UNKNOWN -> Triple(NoirColors.TextTertiary, "Unknown", BadgeTone.MUTED)
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(NoirColors.Card)
+            .clip(RoundedCornerShape(NoirRadii.Card))
+            .background(NoirColors.Surface)
             .border(
                 0.75.dp,
                 when {
-                    healthState == StreamHealthState.UNAVAILABLE -> NoirColors.Error.copy(alpha = 0.28f)
-                    stream.isBestMatch -> accent.copy(alpha = 0.55f)
-                    else -> NoirColors.Border
+                    healthState == StreamHealthState.UNAVAILABLE -> NoirColors.Error.copy(alpha = 0.30f)
+                    stream.isBestMatch -> Color.White.copy(alpha = 0.28f)
+                    else -> NoirColors.GlassBorder
                 },
-                RoundedCornerShape(16.dp)
+                RoundedCornerShape(NoirRadii.Card)
+            )
+            .combinedClickable(
+                onClick = onPlay,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    showTechDetails = !showTechDetails
+                }
             )
             .padding(14.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (healthState == StreamHealthState.CHECKING) {
-                CircularProgressIndicator(
-                    color = Color(0xFF38BDF8),
-                    strokeWidth = 1.8.dp,
-                    modifier = Modifier.size(10.dp)
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (healthState == StreamHealthState.CHECKING) {
+                        CircularProgressIndicator(
+                            color = NoirColors.Info,
+                            strokeWidth = 1.8.dp,
+                            modifier = Modifier.size(10.dp)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                    }
+                    Text(
+                        text = stream.providerName,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NoirColors.TextSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (stream.isBestMatch) {
+                        MediaBadge(text = "BEST", tone = BadgeTone.ACCENT)
+                    }
+                    MediaBadge(text = statusText, tone = statusTone)
+                }
+
+                Text(
+                    text = stream.title.replace(Regex("\\s+"), " ").trim(),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 19.sp,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = stream.providerName,
-                style = MaterialTheme.typography.labelMedium,
-                color = NoirColors.TextPrimary,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (stream.isBestMatch) {
-                MediaBadge(text = "BEST MATCH", tone = BadgeTone.ACCENT)
-            }
-            MediaBadge(text = statusText, tone = statusTone)
-            if (stream.smartScore >= 1.0) {
-                MediaBadge(
-                    text = "${stream.smartScore.toInt()}/100",
-                    tone = BadgeTone.MUTED
-                )
+
+            // Crisp white circular Play button
+            Surface(
+                onClick = onPlay,
+                shape = CircleShape,
+                color = Color.White,
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = if (stream.isTorrent && !stream.isCached) "Stream P2P" else "Play",
+                        tint = Color.Black,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
         }
-
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = stream.title.replace(Regex("\\s+"), " ").trim(),
-            style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp, lineHeight = 19.sp),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
 
         if (badges.isNotEmpty() || stream.languages.isNotEmpty() || !stream.audioChannels.isNullOrBlank() || (stream.isTorrent && stream.seeders != null)) {
             Spacer(Modifier.height(10.dp))
@@ -1052,7 +1081,7 @@ private fun StreamSourceCard(
                         tone = if (badge.equals("Tamil", true)) BadgeTone.ACCENT else BadgeTone.MUTED
                     )
                 }
-                stream.languages.filterNot { it.equals("Tamil", true) }.take(3).forEach { lang ->
+                stream.languages.filterNot { it.equals("Tamil", true) }.take(2).forEach { lang ->
                     MediaBadge(text = lang, tone = BadgeTone.MUTED)
                 }
                 stream.audioChannels?.takeIf { it.isNotBlank() }?.let { ch ->
@@ -1071,94 +1100,135 @@ private fun StreamSourceCard(
             }
         }
 
-        if (report != null && (!report.detail.isNullOrBlank() || report.checkedAtEpochMs > 0L)) {
-            Spacer(Modifier.height(6.dp))
-            val checkedAgo = if (report.checkedAtEpochMs > 0L) {
-                val secs = ((System.currentTimeMillis() - report.checkedAtEpochMs) / 1000L).coerceAtLeast(0L)
-                when {
-                    secs < 10L -> "Just now"
-                    secs < 60L -> "${secs}s ago"
-                    else -> "${secs / 60L}m ago"
-                }
-            } else null
-            val healthInfoLine = listOfNotNull(
-                report.detail?.takeIf { it.isNotBlank() },
-                checkedAgo?.let { "Checked $it" }
-            ).joinToString(" · ")
-            if (healthInfoLine.isNotBlank()) {
-                Text(
-                    text = healthInfoLine,
-                    fontSize = 10.5.sp,
-                    color = if (healthState == StreamHealthState.UNAVAILABLE) Color(0xFFFCA5A5) else NoirColors.TextTertiary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
+        // Secondary compact actions row
+        Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Button(
-                onClick = onPlay,
-                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(40.dp)
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    text = if (stream.isTorrent && !stream.isCached) "Stream P2P" else "Play",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
             if (stream.isDirectPlayable) {
-                OutlinedButton(
+                Surface(
                     onClick = onExternalAudio,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    border = BorderStroke(1.dp, NoirColors.Border),
-                    modifier = Modifier.height(40.dp)
+                    shape = CircleShape,
+                    color = NoirColors.Elevated,
+                    border = BorderStroke(0.75.dp, NoirColors.GlassBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.GraphicEq,
+                            contentDescription = null,
+                            tint = NoirColors.TextSecondary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Use as Audio 2",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+            Surface(
+                onClick = onProbe,
+                shape = CircleShape,
+                color = NoirColors.Elevated,
+                border = BorderStroke(0.75.dp, NoirColors.GlassBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.GraphicEq,
-                        contentDescription = null,
+                        imageVector = Icons.Default.NetworkCheck,
+                        contentDescription = "Check stream health",
                         tint = NoirColors.TextSecondary,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(13.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "Audio 2",
-                        fontSize = 11.5.sp,
-                        color = Color.White,
+                        text = "Check",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = NoirColors.TextSecondary,
                         maxLines = 1,
                         softWrap = false
                     )
                 }
             }
-            Surface(
-                onClick = onProbe,
-                shape = RoundedCornerShape(12.dp),
-                color = NoirColors.Elevated,
-                border = BorderStroke(1.dp, NoirColors.Border),
-                modifier = Modifier.size(40.dp)
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = if (showTechDetails) "Hide info" else "Hold for info",
+                fontSize = 10.5.sp,
+                color = NoirColors.TextTertiary,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { showTechDetails = !showTechDetails }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+
+        // Long-press / expandable technical details (smart score, full health timestamp & diagnostic detail)
+        AnimatedVisibility(
+            visible = showTechDetails,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .border(0.75.dp, NoirColors.Divider, RoundedCornerShape(12.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Default.NetworkCheck,
-                        contentDescription = "Check stream health",
-                        tint = NoirColors.TextSecondary,
-                        modifier = Modifier.size(17.dp)
-                    )
+                val scoreLine = buildString {
+                    if (stream.smartScore >= 1.0) append("Smart score: ${stream.smartScore.toInt()}/100")
+                    if (stream.resolutionHeight > 0) {
+                        if (isNotEmpty()) append(" · ")
+                        append("${stream.resolutionHeight}p")
+                    }
+                    if (!stream.codec.isNullOrBlank()) {
+                        if (isNotEmpty()) append(" · ")
+                        append(stream.codec)
+                    }
+                    if (!stream.sizeLabel.isNullOrBlank()) {
+                        if (isNotEmpty()) append(" · ")
+                        append(stream.sizeLabel)
+                    }
+                }
+                if (scoreLine.isNotBlank()) {
+                    Text(scoreLine, fontSize = 11.sp, color = NoirColors.TextSecondary)
+                }
+                if (report != null && (!report.detail.isNullOrBlank() || report.checkedAtEpochMs > 0L)) {
+                    val checkedAgo = if (report.checkedAtEpochMs > 0L) {
+                        val secs = ((System.currentTimeMillis() - report.checkedAtEpochMs) / 1000L).coerceAtLeast(0L)
+                        when {
+                            secs < 10L -> "Just now"
+                            secs < 60L -> "${secs}s ago"
+                            else -> "${secs / 60L}m ago"
+                        }
+                    } else null
+                    val healthInfoLine = listOfNotNull(
+                        report.detail?.takeIf { it.isNotBlank() },
+                        checkedAgo?.let { "Checked $it" }
+                    ).joinToString(" · ")
+                    if (healthInfoLine.isNotBlank()) {
+                        Text(
+                            text = healthInfoLine,
+                            fontSize = 10.5.sp,
+                            color = if (healthState == StreamHealthState.UNAVAILABLE) Color(0xFFFF8A80) else NoirColors.TextTertiary
+                        )
+                    }
                 }
             }
         }

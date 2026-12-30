@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -40,6 +42,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +64,7 @@ import com.company.noir.presentation.components.LivePulseBadge
 import com.company.noir.presentation.components.MediaBadge
 import com.company.noir.presentation.components.NoirEmptyState
 import com.company.noir.presentation.components.NoirFilterChip
+import com.company.noir.presentation.components.NoirGlassIconButton
 import com.company.noir.presentation.components.TamilAudioBadge
 import com.company.noir.presentation.theme.LocalNoirAccent
 import com.company.noir.presentation.theme.NoirColors
@@ -71,11 +75,19 @@ import com.company.noir.presentation.viewmodel.MainViewModel
 @Composable
 fun LiveHubScreen(
     viewModel: MainViewModel,
-    onPlayChannel: (LiveTvChannel) -> Unit
+    onPlayChannel: (LiveTvChannel) -> Unit,
+    scrollToTopTrigger: Int = 0
 ) {
     val channels by viewModel.liveChannels.collectAsState()
     val playlists by viewModel.livePlaylists.collectAsState()
     val accent = LocalNoirAccent.current
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(scrollToTopTrigger) {
+        if (scrollToTopTrigger > 0) {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     var selectedTab by remember { mutableStateOf("All") }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -136,16 +148,20 @@ fun LiveHubScreen(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconButton(onClick = { playlists.forEach { viewModel.refreshPlaylist(it) } }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh playlists", tint = NoirColors.TextSecondary)
-                    }
+                    NoirGlassIconButton(
+                        icon = Icons.Default.Refresh,
+                        contentDescription = "Refresh playlists",
+                        onClick = { playlists.forEach { viewModel.refreshPlaylist(it) } },
+                        size = 38.dp,
+                        iconSize = 18.dp
+                    )
                     Button(
                         onClick = { showAddDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         modifier = Modifier.height(38.dp)
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -165,11 +181,11 @@ fun LiveHubScreen(
                     playlists.forEach { pl ->
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(NoirColors.Card)
-                                .border(0.75.dp, NoirColors.Border, RoundedCornerShape(8.dp))
+                                .clip(CircleShape)
+                                .background(NoirColors.Surface)
+                                .border(0.75.dp, NoirColors.GlassBorder, CircleShape)
                                 .clickable { viewModel.refreshPlaylist(pl) }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -220,17 +236,18 @@ fun LiveHubScreen(
             )
         } else {
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(filtered, key = { it.id }) { ch ->
+                items(filtered, key = { it.id }, contentType = { "channel_row" }) { ch ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(NoirColors.Card)
-                            .border(0.75.dp, NoirColors.Border, RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(NoirColors.Surface)
+                            .border(0.75.dp, NoirColors.GlassBorder, RoundedCornerShape(18.dp))
                             .clickable { onPlayChannel(ch) }
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically

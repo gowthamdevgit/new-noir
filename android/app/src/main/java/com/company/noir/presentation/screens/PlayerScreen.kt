@@ -1781,9 +1781,10 @@ fun PlayerScreen(
                     IconButton(
                         onClick = onClose,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(46.dp)
                             .clip(CircleShape)
-                            .background(Color(0x66000000))
+                            .background(NoirColors.GlassBackground)
+                            .border(0.75.dp, NoirColors.GlassBorder, CircleShape)
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                     }
@@ -1838,24 +1839,24 @@ fun PlayerScreen(
                                 showAudioLanguageMenu = !showAudioLanguageMenu
                                 lastInteractionToken++
                             },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (showAudioLanguageMenu || hasExternalAudio) Color(0xCC16161B) else Color(0x880D0D11),
+                            shape = CircleShape,
+                            color = if (showAudioLanguageMenu || hasExternalAudio) Color(0xCC1C1C1E) else NoirColors.GlassBackground,
                             border = BorderStroke(
-                                1.dp,
-                                if (showAudioLanguageMenu || hasExternalAudio) accent.copy(alpha = 0.7f)
-                                else Color.White.copy(alpha = 0.18f)
+                                0.75.dp,
+                                if (showAudioLanguageMenu || hasExternalAudio) Color.White.copy(alpha = 0.42f)
+                                else NoirColors.GlassBorder
                             ),
                             modifier = Modifier.height(44.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
+                                modifier = Modifier.padding(horizontal = 13.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Audiotrack,
                                     contentDescription = "Audio language",
-                                    tint = if (hasExternalAudio || showAudioLanguageMenu) accent else Color.White,
+                                    tint = Color.White,
                                     modifier = Modifier.size(17.dp)
                                 )
                                 Text(
@@ -1892,14 +1893,20 @@ fun PlayerScreen(
                                 .size(44.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (showSubsDrawer || selectedSubtitle != null) accent.copy(alpha = 0.28f)
-                                    else Color(0x66000000)
+                                    if (showSubsDrawer || selectedSubtitle != null) Color.White.copy(alpha = 0.24f)
+                                    else NoirColors.GlassBackground
+                                )
+                                .border(
+                                    0.75.dp,
+                                    if (showSubsDrawer || selectedSubtitle != null) Color.White.copy(alpha = 0.45f)
+                                    else NoirColors.GlassBorder,
+                                    CircleShape
                                 )
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.ClosedCaption,
                                 contentDescription = "Subtitles",
-                                tint = if (selectedSubtitle != null || showSubsDrawer) accent else Color.White,
+                                tint = Color.White,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -1915,7 +1922,8 @@ fun PlayerScreen(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color(0x66000000))
+                            .background(NoirColors.GlassBackground)
+                            .border(0.75.dp, NoirColors.GlassBorder, CircleShape)
                     ) {
                         Icon(Icons.Outlined.Settings, contentDescription = "Player settings", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
@@ -1929,7 +1937,8 @@ fun PlayerScreen(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color(0x66000000))
+                            .background(NoirColors.GlassBackground)
+                            .border(0.75.dp, NoirColors.GlassBorder, CircleShape)
                     ) {
                         Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
@@ -1970,10 +1979,10 @@ fun PlayerScreen(
                 ) {
                     val isLandscapeLayout = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xEC101014),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                        shadowElevation = 18.dp,
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xE6101012),
+                        border = BorderStroke(0.75.dp, NoirColors.GlassBorder),
+                        shadowElevation = 20.dp,
                         modifier = Modifier.widthIn(min = 248.dp, max = 308.dp)
                     ) {
                         Column(
@@ -2159,10 +2168,10 @@ fun PlayerScreen(
                 ) {
                     val safeMenuMaxHeight = (configuration.screenHeightDp.dp - 176.dp).coerceIn(140.dp, 320.dp)
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xEC101014),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                        shadowElevation = 18.dp,
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xE6101012),
+                        border = BorderStroke(0.75.dp, NoirColors.GlassBorder),
+                        shadowElevation = 20.dp,
                         modifier = Modifier.widthIn(min = 228.dp, max = 276.dp)
                     ) {
                         Column(
@@ -2263,7 +2272,7 @@ fun PlayerScreen(
                             contentDescription = "Previous episode",
                             buttonSize = 48.dp,
                             iconSize = 26.dp,
-                            background = Color(0x66000000),
+                            background = NoirColors.GlassBackground,
                             onClick = { viewModel.playAdjacentEpisode(-1) }
                         )
                     }
@@ -2273,7 +2282,7 @@ fun PlayerScreen(
                             contentDescription = "Rewind 10 seconds",
                             buttonSize = 54.dp,
                             iconSize = 28.dp,
-                            background = Color(0x66000000),
+                            background = NoirColors.GlassBackground,
                             onClick = { seekToSafe(positionMs - 10_000L) }
                         )
                     }
@@ -2282,7 +2291,8 @@ fun PlayerScreen(
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         buttonSize = 72.dp,
                         iconSize = 38.dp,
-                        background = accent,
+                        background = Color(0xB818181B),
+                        borderColor = Color.White.copy(alpha = 0.34f),
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (isPlaying) exoPlayer.pause() else exoPlayer.play()
@@ -2295,7 +2305,7 @@ fun PlayerScreen(
                             contentDescription = "Forward 10 seconds",
                             buttonSize = 54.dp,
                             iconSize = 28.dp,
-                            background = Color(0x66000000),
+                            background = NoirColors.GlassBackground,
                             onClick = { seekToSafe(positionMs + 10_000L) }
                         )
                     }
@@ -2305,7 +2315,7 @@ fun PlayerScreen(
                             contentDescription = "Next episode",
                             buttonSize = 48.dp,
                             iconSize = 26.dp,
-                            background = Color(0x66000000),
+                            background = NoirColors.GlassBackground,
                             onClick = { viewModel.playAdjacentEpisode(1) }
                         )
                     }
@@ -2387,15 +2397,15 @@ fun PlayerScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 8.dp)
-                                        .height(4.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(Color.White.copy(alpha = 0.16f))
+                                        .height(3.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.14f))
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth(bufferedFraction)
                                             .fillMaxHeight()
-                                            .background(Color.White.copy(alpha = 0.36f))
+                                            .background(Color.White.copy(alpha = 0.28f))
                                     )
                                 }
                                 Slider(
@@ -2404,8 +2414,8 @@ fun PlayerScreen(
                                     onValueChangeFinished = { seekToSafe(positionMs) },
                                     valueRange = 0f..safeMax.toFloat(),
                                     colors = SliderDefaults.colors(
-                                        thumbColor = accent,
-                                        activeTrackColor = accent,
+                                        thumbColor = Color.White,
+                                        activeTrackColor = Color.White,
                                         inactiveTrackColor = Color.Transparent
                                     )
                                 )
@@ -2909,6 +2919,7 @@ private fun PlayerTransportCircleButton(
     buttonSize: androidx.compose.ui.unit.Dp,
     iconSize: androidx.compose.ui.unit.Dp,
     background: Color,
+    borderColor: Color = NoirColors.GlassBorder,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -2927,6 +2938,7 @@ private fun PlayerTransportCircleButton(
             }
             .clip(CircleShape)
             .background(background)
+            .border(0.75.dp, borderColor, CircleShape)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -2953,23 +2965,23 @@ private fun PlayerControlPillButton(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) accent.copy(alpha = 0.22f) else Color(0xCC131316),
+        shape = CircleShape,
+        color = if (selected) Color.White.copy(alpha = 0.22f) else NoirColors.GlassBackground,
         border = BorderStroke(
-            width = if (selected) 1.dp else 0.75.dp,
-            color = if (selected) accent.copy(alpha = 0.7f) else NoirColors.Border
+            width = 0.75.dp,
+            color = if (selected) Color.White.copy(alpha = 0.45f) else NoirColors.GlassBorder
         ),
-        modifier = Modifier.heightIn(min = 48.dp)
+        modifier = Modifier.heightIn(min = 44.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = if (label != null) 12.dp else 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = if (label != null) 13.dp else 13.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label ?: "Player action",
-                tint = if (selected) accent else Color.White,
+                tint = Color.White,
                 modifier = Modifier.size(18.dp)
             )
             if (!label.isNullOrBlank()) {

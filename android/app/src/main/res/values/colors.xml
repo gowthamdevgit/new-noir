@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="noir_bg">#000000</color>
-    <color name="noir_secondary">#0B0B0D</color>
-    <color name="noir_card">#131316</color>
+    <color name="noir_secondary">#080808</color>
+    <color name="noir_card">#101010</color>
+    <color name="noir_elevated">#1C1C1E</color>
     <color name="noir_accent">#FF334B</color>
 </resources>

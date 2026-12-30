@@ -1,5 +1,6 @@
 package com.company.noir.presentation.screens
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -68,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -81,6 +83,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -99,6 +102,7 @@ import com.company.noir.presentation.components.ContinueWatchingCard
 import com.company.noir.presentation.components.HomeOverlayHeader
 import com.company.noir.presentation.components.NoirEmptyState
 import com.company.noir.presentation.components.NoirErrorBanner
+import com.company.noir.presentation.components.NoirGlassIconButton
 import com.company.noir.presentation.components.NoirPosterCard
 import com.company.noir.presentation.components.NoirSectionHeader
 import com.company.noir.presentation.components.OttPlatformLogoCard
@@ -108,6 +112,7 @@ import com.company.noir.presentation.components.SkeletonPosterRow
 import com.company.noir.presentation.components.Top10IndiaCard
 import com.company.noir.presentation.theme.LocalNoirAccent
 import com.company.noir.presentation.theme.NoirColors
+import com.company.noir.presentation.theme.NoirRadii
 import com.company.noir.presentation.theme.noirTextFieldColors
 import com.company.noir.presentation.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
@@ -126,7 +131,8 @@ fun HomeScreen(
     onOpenLibrary: () -> Unit,
     onOpenOttProvider: (OttProviderInfo) -> Unit,
     onOpenProfile: () -> Unit,
-    onOpenIntegrations: () -> Unit
+    onOpenIntegrations: () -> Unit,
+    scrollToTopTrigger: Int = 0
 ) {
     val feed by viewModel.homeFeed.collectAsState()
     val continueWatching by viewModel.continueWatching.collectAsState()
@@ -148,11 +154,33 @@ fun HomeScreen(
     val today = remember { LocalDate.now().toString() }
     val defaultMon = remember { setOf(OttMonetizationType.FLATRATE, OttMonetizationType.FREE, OttMonetizationType.ADS) }
     val accent = LocalNoirAccent.current
+    val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val isHeaderScrolled by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 140
+        }
+    }
+
+    LaunchedEffect(scrollToTopTrigger) {
+        if (scrollToTopTrigger > 0) {
+            listState.animateScrollToItem(0)
+        }
+    }
+
+    val shareMedia: (MediaItem) -> Unit = { media ->
+        val shareText = buildString {
+            append(media.title)
+            media.year?.let { append(" ($it)") }
+            append(" — Check it out on NOIR")
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Share ${media.title}"))
         }
     }
 
@@ -190,10 +218,10 @@ fun HomeScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 0.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp)
+            verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
             // 02. Cinematic Featured Banner
-            item(key = "hero") {
+            item(key = "hero", contentType = "hero") {
                 if (feed.isLoading && feed.heroItems.isEmpty()) {
                     SkeletonHeroCard()
                 } else if (feed.heroItems.isNotEmpty()) {
@@ -239,7 +267,8 @@ fun HomeScreen(
                             ) {
                                 items(
                                     items = uniqueProviders.take(24),
-                                    key = { "ott_${it.providerId}" }
+                                    key = { "ott_${it.providerId}" },
+                                    contentType = { "ott_logo" }
                                 ) { provider ->
                                     OttPlatformLogoCard(
                                         provider = provider,
@@ -410,7 +439,7 @@ fun HomeScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(continueWatching, key = { it.uniqueKey }) { prog ->
+                            items(continueWatching, key = { it.uniqueKey }, contentType = { "cw_card" }) { prog ->
                                 val item = toMediaItem(prog)
                                 val isSel = prog.uniqueKey in selectedKeys
                                 ContinueWatchingCard(
@@ -449,6 +478,9 @@ fun HomeScreen(
                         isLoading = feed.isLoading && feed.trendingToday.isEmpty(),
                         watchlistIds = watchlistIds,
                         onOpenDetails = onOpenDetails,
+                        onPlay = onPlayMedia,
+                        onToggleFavorite = { viewModel.toggleFavorite(it) },
+                        onShare = shareMedia,
                         onToggleWatchlist = { viewModel.toggleWatchlist(it) },
                         onViewAll = {
                             viewModel.openSectionViewAll(
@@ -784,12 +816,15 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(feed.topAnime, key = { "an_${it.id}" }) { item ->
+                                items(feed.topAnime, key = { "an_${it.id}" }, contentType = { "poster_card" }) { item ->
                                     NoirPosterCard(
                                         item = item,
-                                        width = 140.dp,
+                                        width = 136.dp,
                                         inWatchlist = item.id in watchlistIds,
                                         onToggleWatchlist = { viewModel.toggleWatchlist(item) },
+                                        onPlay = { onPlayMedia(item) },
+                                        onToggleFavorite = { viewModel.toggleFavorite(item) },
+                                        onShare = { shareMedia(item) },
                                         onClick = { onOpenDetails(item) }
                                     )
                                 }
@@ -901,12 +936,15 @@ fun HomeScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(watchlist, key = { "wl_${it.id}" }) { item ->
+                            items(watchlist, key = { "wl_${it.id}" }, contentType = { "poster_card" }) { item ->
                                 NoirPosterCard(
                                     item = item,
-                                    width = 140.dp,
+                                    width = 136.dp,
                                     inWatchlist = true,
                                     onToggleWatchlist = { viewModel.toggleWatchlist(item) },
+                                    onPlay = { onPlayMedia(item) },
+                                    onToggleFavorite = { viewModel.toggleFavorite(item) },
+                                    onShare = { shareMedia(item) },
                                     onClick = { onOpenDetails(item) }
                                 )
                             }
@@ -1062,7 +1100,9 @@ fun HomeScreen(
             onDismissRequest = { longPressedItem = null },
             sheetState = sheetState,
             containerColor = NoirColors.SurfaceSecondary,
-            contentColor = Color.White
+            contentColor = Color.White,
+            scrimColor = Color.Black.copy(alpha = 0.72f),
+            shape = RoundedCornerShape(topStart = NoirRadii.BottomSheet, topEnd = NoirRadii.BottomSheet)
         ) {
             Column(
                 modifier = Modifier
@@ -1191,6 +1231,9 @@ private fun HomeMediaSectionRow(
     actionText: String = "View All",
     onOpenDetails: (MediaItem) -> Unit,
     onToggleWatchlist: (MediaItem) -> Unit,
+    onPlay: ((MediaItem) -> Unit)? = null,
+    onToggleFavorite: ((MediaItem) -> Unit)? = null,
+    onShare: ((MediaItem) -> Unit)? = null,
     onViewAll: (() -> Unit)? = null
 ) {
     Column {
@@ -1207,12 +1250,15 @@ private fun HomeMediaSectionRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(items, key = { "${keyPrefix}_${it.id}" }) { item ->
+                items(items, key = { "${keyPrefix}_${it.id}" }, contentType = { "poster_card" }) { item ->
                     NoirPosterCard(
                         item = item,
-                        width = 140.dp,
+                        width = 136.dp,
                         inWatchlist = item.id in watchlistIds,
                         onToggleWatchlist = { onToggleWatchlist(item) },
+                        onPlay = onPlay?.let { cb -> { cb(item) } },
+                        onToggleFavorite = onToggleFavorite?.let { cb -> { cb(item) } },
+                        onShare = onShare?.let { cb -> { cb(item) } },
                         onClick = { onOpenDetails(item) }
                     )
                 }
@@ -1245,6 +1291,8 @@ private fun AllOttPlatformsSheet(
         sheetState = sheetState,
         containerColor = NoirColors.SurfaceSecondary,
         contentColor = Color.White,
+        scrimColor = Color.Black.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(topStart = NoirRadii.BottomSheet, topEnd = NoirRadii.BottomSheet),
         dragHandle = null
     ) {
         Column(
@@ -1268,9 +1316,13 @@ private fun AllOttPlatformsSheet(
                         color = NoirColors.TextSecondary
                     )
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Outlined.Clear, contentDescription = "Close", tint = Color.White)
-                }
+                NoirGlassIconButton(
+                    icon = Icons.Outlined.Clear,
+                    contentDescription = "Close",
+                    onClick = onDismiss,
+                    size = 36.dp,
+                    iconSize = 18.dp
+                )
             }
 
             OutlinedTextField(
@@ -1278,7 +1330,7 @@ private fun AllOttPlatformsSheet(
                 onValueChange = { search = it },
                 placeholder = { Text("Filter OTT platforms...", fontSize = 13.sp) },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = CircleShape,
                 colors = noirTextFieldColors(accent),
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 modifier = Modifier
@@ -1331,6 +1383,8 @@ private fun HomeNotificationsSheet(
         sheetState = sheetState,
         containerColor = NoirColors.SurfaceSecondary,
         contentColor = Color.White,
+        scrimColor = Color.Black.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(topStart = NoirRadii.BottomSheet, topEnd = NoirRadii.BottomSheet),
         dragHandle = null
     ) {
         Column(
@@ -1349,14 +1403,18 @@ private fun HomeNotificationsSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Outlined.Notifications, contentDescription = null, tint = accent)
+                    Icon(Icons.Outlined.Notifications, contentDescription = null, tint = Color.White)
                     Text("Activity & Service Status", style = MaterialTheme.typography.titleLarge, color = Color.White)
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Outlined.Clear, contentDescription = "Close", tint = Color.White)
-                }
+                NoirGlassIconButton(
+                    icon = Icons.Outlined.Clear,
+                    contentDescription = "Close",
+                    onClick = onDismiss,
+                    size = 36.dp,
+                    iconSize = 18.dp
+                )
             }
-            HorizontalDivider(color = NoirColors.Hairline, thickness = 0.5.dp)
+            HorizontalDivider(color = NoirColors.Divider, thickness = 0.5.dp)
 
             NotificationStatusCard(
                 icon = Icons.Outlined.Key,

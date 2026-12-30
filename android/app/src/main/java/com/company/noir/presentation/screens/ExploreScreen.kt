@@ -28,7 +28,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -47,10 +49,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,13 +75,15 @@ import com.company.noir.presentation.theme.LocalNoirAccentSoft
 import com.company.noir.presentation.theme.NoirColors
 import com.company.noir.presentation.theme.noirTextFieldColors
 import com.company.noir.presentation.viewmodel.MainViewModel
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExploreScreen(
     viewModel: MainViewModel,
     onOpenDetails: (MediaItem) -> Unit,
-    onOpenAnime: () -> Unit
+    onOpenAnime: () -> Unit,
+    scrollToTopTrigger: Int = 0
 ) {
     val searchResults by viewModel.searchResults.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
@@ -85,10 +91,24 @@ fun ExploreScreen(
     val feed by viewModel.homeFeed.collectAsState()
     val accent = LocalNoirAccent.current
     val accentSoft = LocalNoirAccentSoft.current
+    val gridState = rememberLazyGridState()
 
-    var query by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf("All") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var selectedFilter by rememberSaveable { mutableStateOf("All") }
     var filtersOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(scrollToTopTrigger) {
+        if (scrollToTopTrigger > 0) {
+            gridState.animateScrollToItem(0)
+        }
+    }
+
+    LaunchedEffect(query) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@LaunchedEffect
+        delay(320)
+        viewModel.search(trimmed)
+    }
 
     val baseItems = remember(query, searchResults, feed) {
         if (query.isNotBlank() && searchResults.isNotEmpty()) {
@@ -142,19 +162,19 @@ fun ExploreScreen(
                 )
                 Surface(
                     onClick = onOpenAnime,
-                    shape = RoundedCornerShape(10.dp),
-                    color = NoirColors.Card,
-                    border = BorderStroke(0.75.dp, NoirColors.Border)
+                    shape = CircleShape,
+                    color = NoirColors.GlassBackground,
+                    border = BorderStroke(0.75.dp, NoirColors.GlassBorder)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.AutoAwesome,
                             contentDescription = null,
-                            tint = accent,
+                            tint = Color.White,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
@@ -171,53 +191,57 @@ fun ExploreScreen(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = {
+                        query = it
+                        if (it.isBlank()) viewModel.search("")
+                    },
                     placeholder = {
                         Text(
                             text = "Search movies, series, anime...",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            fontSize = 13.sp
+                            fontSize = 14.sp,
+                            color = NoirColors.TextMuted
                         )
                     },
                     leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Search, contentDescription = null, tint = NoirColors.TextSecondary, modifier = Modifier.size(19.dp))
                     },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
                             IconButton(onClick = { query = ""; viewModel.search("") }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Clear", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.Clear, contentDescription = "Clear", tint = NoirColors.TextSecondary, modifier = Modifier.size(18.dp))
                             }
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = CircleShape,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { viewModel.search(query) }),
+                    keyboardActions = KeyboardActions(onSearch = { viewModel.search(query.trim()) }),
                     colors = noirTextFieldColors(accent),
                     modifier = Modifier.weight(1f)
                 )
 
                 Surface(
                     onClick = { filtersOpen = !filtersOpen },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (filtersOpen || selectedFilter != "All") accentSoft else NoirColors.Card,
+                    shape = CircleShape,
+                    color = if (filtersOpen || selectedFilter != "All") Color.White else NoirColors.GlassBackground,
                     border = BorderStroke(
-                        1.dp,
-                        if (filtersOpen || selectedFilter != "All") accent.copy(alpha = 0.55f) else NoirColors.Border
+                        0.75.dp,
+                        if (filtersOpen || selectedFilter != "All") Color.White else NoirColors.GlassBorder
                     ),
-                    modifier = Modifier.size(52.dp)
+                    modifier = Modifier.size(50.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Default.Tune,
                             contentDescription = "Filters",
-                            tint = if (filtersOpen || selectedFilter != "All") accent else NoirColors.TextSecondary,
+                            tint = if (filtersOpen || selectedFilter != "All") Color.Black else Color.White,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -272,9 +296,9 @@ fun ExploreScreen(
             quickCategories.forEach { cat ->
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(NoirColors.Card)
-                        .border(0.75.dp, NoirColors.Border, RoundedCornerShape(10.dp))
+                        .clip(CircleShape)
+                        .background(NoirColors.Surface)
+                        .border(0.75.dp, NoirColors.GlassBorder, CircleShape)
                         .clickable {
                             if (cat == "Anime") {
                                 onOpenAnime()
@@ -283,11 +307,11 @@ fun ExploreScreen(
                                 viewModel.search(cat)
                             }
                         }
-                        .padding(horizontal = 13.dp, vertical = 8.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Text(
                         text = cat,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color(0xFFE4E4E7),
                         maxLines = 1,
@@ -345,15 +369,15 @@ fun ExploreScreen(
                     searchHistory.take(8).forEach { past ->
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(NoirColors.Card)
-                                .border(0.75.dp, NoirColors.Border, RoundedCornerShape(8.dp))
+                                .clip(CircleShape)
+                                .background(NoirColors.Surface)
+                                .border(0.75.dp, NoirColors.Divider, CircleShape)
                                 .clickable { query = past; viewModel.search(past) }
-                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = past,
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 color = NoirColors.TextSecondary,
                                 maxLines = 1,
                                 softWrap = false,
@@ -410,13 +434,14 @@ fun ExploreScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Adaptive(minSize = 148.dp),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(displayed, key = { it.id }) { item ->
+                    items(displayed, key = { it.id }, contentType = { "poster_card" }) { item ->
                         NoirPosterCard(
                             item = item,
                             width = null,

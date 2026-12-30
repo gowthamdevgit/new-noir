@@ -10,7 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -42,13 +43,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
+import com.company.noir.presentation.theme.NoirColors
+import com.company.noir.presentation.theme.NoirMotion
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -129,36 +132,36 @@ fun NoirTopNotificationHost(
             .fillMaxWidth()
             .statusBarsPadding()
             .displayCutoutPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.TopCenter
     ) {
         AnimatedVisibility(
             visible = notification != null,
             enter = slideInVertically(
-                initialOffsetY = { -it - 40 },
-                animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.85f)
-            ) + fadeIn(tween(180)),
+                initialOffsetY = { -it - 48 },
+                animationSpec = NoirMotion.sheetSpring()
+            ) + fadeIn(NoirMotion.quickTween(200)),
             exit = slideOutVertically(
-                targetOffsetY = { -it - 40 },
-                animationSpec = tween(220)
-            ) + fadeOut(tween(160))
+                targetOffsetY = { -it - 48 },
+                animationSpec = tween(220, easing = NoirMotion.EaseOutQuint)
+            ) + fadeOut(tween(150))
         ) {
             notification?.let { n ->
                 val accent = when (n.type) {
-                    NoirNotificationType.SUCCESS -> Color(0xFF4ADE80)
-                    NoirNotificationType.ERROR -> Color(0xFFF87171)
-                    NoirNotificationType.WARNING -> Color(0xFFFBBF24)
-                    NoirNotificationType.INFO -> Color(0xFF60A5FA)
-                    NoirNotificationType.LOADING -> Color(0xFF60A5FA)
+                    NoirNotificationType.SUCCESS -> NoirColors.Success
+                    NoirNotificationType.ERROR -> NoirColors.Error
+                    NoirNotificationType.WARNING -> NoirColors.Warning
+                    NoirNotificationType.INFO -> NoirColors.Info
+                    NoirNotificationType.LOADING -> NoirColors.Info
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color(0xF0141418),
-                    border = BorderStroke(0.75.dp, accent.copy(alpha = 0.45f)),
-                    shadowElevation = 18.dp,
+                NoirGlassSurface(
+                    shape = RoundedCornerShape(24.dp),
+                    backgroundColor = Color(0xD9101012),
+                    borderColor = Color.White.copy(alpha = 0.16f),
+                    elevation = 16.dp,
                     modifier = Modifier
-                        .widthIn(max = 520.dp)
+                        .widthIn(max = 460.dp)
                         .fillMaxWidth()
                         .pointerInput(n.id) {
                             detectVerticalDragGestures { _, dragAmount ->
@@ -172,43 +175,51 @@ fun NoirTopNotificationHost(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 10.dp),
+                                .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (n.type == NoirNotificationType.LOADING) {
-                                CircularProgressIndicator(
-                                    color = accent,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = when (n.type) {
-                                        NoirNotificationType.SUCCESS -> Icons.Default.CheckCircle
-                                        NoirNotificationType.ERROR -> Icons.Default.Error
-                                        NoirNotificationType.WARNING -> Icons.Default.Warning
-                                        else -> Icons.Default.Info
-                                    },
-                                    contentDescription = null,
-                                    tint = accent,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (n.type == NoirNotificationType.LOADING) {
+                                    CircularProgressIndicator(
+                                        color = accent,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = when (n.type) {
+                                            NoirNotificationType.SUCCESS -> Icons.Default.CheckCircle
+                                            NoirNotificationType.ERROR -> Icons.Default.Error
+                                            NoirNotificationType.WARNING -> Icons.Default.Warning
+                                            else -> Icons.Default.Info
+                                        },
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                             }
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 if (n.title.isNotBlank()) {
                                     Text(
                                         text = n.title,
                                         color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Text(
                                     text = n.message,
-                                    color = Color(0xFFD4D4D8),
+                                    color = NoirColors.TextSecondary,
                                     fontSize = 12.sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -219,19 +230,31 @@ fun NoirTopNotificationHost(
                                     n.onAction.invoke()
                                     onDismiss()
                                 }) {
-                                    Text(n.actionLabel, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        n.actionLabel,
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                             }
-                            IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = Color(0xFFA1A1AA), modifier = Modifier.size(16.dp))
+                            IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = NoirColors.TextMuted,
+                                    modifier = Modifier.size(15.dp)
+                                )
                             }
                         }
                         if (n.durationMs > 0L) {
                             LinearProgressIndicator(
                                 progress = { progress.value },
-                                color = accent,
+                                color = accent.copy(alpha = 0.78f),
                                 trackColor = Color.Transparent,
-                                modifier = Modifier.fillMaxWidth().height(2.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.5.dp)
                             )
                         }
                     }

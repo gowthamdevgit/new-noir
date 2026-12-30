@@ -1,5 +1,12 @@
 package com.company.noir.presentation.theme
 
+import android.provider.Settings
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.TweenSpec
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -9,45 +16,144 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/**
+ * PURE AMOLED BLACK + iOS Liquid Glass palette.
+ * Uses explicit ARGB hex notation and keeps empty surfaces strictly #000000.
+ */
 object NoirColors {
     val Background = Color(0xFF000000)
-    val SurfaceSecondary = Color(0xFF0B0B0D)
-    val Card = Color(0xFF131316)
-    val CardHover = Color(0xFF17171B)
-    val Elevated = Color(0xFF1A1A1F)
-    val Border = Color(0xFF26262B)
-    val BorderSubtle = Color(0xFF1D1D22)
+    val SurfaceSecondary = Color(0xFF080808)
+    val Surface = Color(0xFF101010)
+    val Card = Color(0xFF101010)
+    val CardHover = Color(0xFF161618)
+    val Elevated = Color(0xFF1C1C1E)
+    val GroupedSurface = Color(0xFF1C1C1E)
+
+    val Border = Color(0x24FFFFFF)
+    val BorderSubtle = Color(0x14FFFFFF)
+    val Divider = Color(0x20FFFFFF)
     val Hairline = Color(0x14FFFFFF)
-    val GlassSurface = Color(0xEB0B0B0D)
+
+    val GlassBackground = Color(0x990F0F0F)
+    val GlassBackgroundStrong = Color(0xCC0D0D0F)
+    val GlassBackgroundSoft = Color(0x660F0F0F)
+    val GlassBorder = Color(0x24FFFFFF)
+    val GlassHighlight = Color(0x33FFFFFF)
+    val GlassSurface = Color(0x990F0F0F)
+
     val TextPrimary = Color(0xFFFFFFFF)
-    val TextSecondary = Color(0xFFA1A1AA)
-    val TextTertiary = Color(0xFF71717A)
-    val Success = Color(0xFF22C55E)
-    val SuccessSoft = Color(0x2622C55E)
-    val Warning = Color(0xFFF59E0B)
-    val WarningSoft = Color(0x26F59E0B)
-    val Error = Color(0xFFEF4444)
-    val ErrorSoft = Color(0x26EF4444)
-    val Info = Color(0xFF38BDF8)
-    val InfoSoft = Color(0x2638BDF8)
-    val ErrorBannerBg = Color(0xFF1A1013)
-    val SkeletonBase = Color(0xFF101014)
-    val SkeletonHighlight = Color(0xFF1F1F27)
+    val TextSecondary = Color(0xFFAEAEB2)
+    val TextTertiary = Color(0xFF8E8E93)
+    val TextMuted = Color(0xFF8E8E93)
+
+    val Success = Color(0xFF30D158)
+    val SuccessSoft = Color(0x2630D158)
+    val Warning = Color(0xFFFFD60A)
+    val WarningSoft = Color(0x26FFD60A)
+    val Error = Color(0xFFFF453A)
+    val ErrorSoft = Color(0x26FF453A)
+    val Info = Color(0xFF64D2FF)
+    val InfoSoft = Color(0x2664D2FF)
+
+    val ErrorBannerBg = Color(0xFF14090A)
+    val SkeletonBase = Color(0xFF0C0C0E)
+    val SkeletonHighlight = Color(0xFF1C1C20)
+
     val Crimson = Color(0xFFFF334B)
-    val ElectricBlue = Color(0xFF38BDF8)
+    val ElectricBlue = Color(0xFF64D2FF)
     val Monochrome = Color(0xFFE4E4E7)
+}
+
+object NoirSpacing {
+    val XSmall = 4.dp
+    val Small = 8.dp
+    val Medium = 12.dp
+    val ScreenHorizontal = 16.dp
+    val NavHorizontal = 18.dp
+    val Large = 20.dp
+    val XLarge = 24.dp
+    val SectionGap = 24.dp
+    val BottomNavClearance = 108.dp
+}
+
+object NoirRadii {
+    val Badge = 8.dp
+    val Poster = 14.dp
+    val Card = 18.dp
+    val LargeCard = 24.dp
+    val BottomSheet = 28.dp
+}
+
+/**
+ * Centralized iOS-inspired motion system.
+ * Uses GPU-friendly springs and smooth deceleration curves with minimal overshoot.
+ */
+object NoirMotion {
+    const val PRESS_MS = 120
+    const val ICON_MS = 180
+    const val TAB_MS = 250
+    const val NAV_MS = 320
+    const val DRAWER_MS = 350
+    const val SHARED_ELEMENT_MS = 400
+    const val HERO_MS = 500
+
+    val EaseOutQuint = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val EaseInOutStandard = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+
+    fun <T> pressSpring(): SpringSpec<T> = spring(
+        dampingRatio = 0.78f,
+        stiffness = 620f
+    )
+
+    fun <T> tabSpring(): SpringSpec<T> = spring(
+        dampingRatio = 0.82f,
+        stiffness = Spring.StiffnessMedium
+    )
+
+    fun <T> sheetSpring(): SpringSpec<T> = spring(
+        dampingRatio = 0.86f,
+        stiffness = Spring.StiffnessMediumLow
+    )
+
+    fun <T> navTween(durationMs: Int = NAV_MS): TweenSpec<T> = tween(
+        durationMillis = durationMs,
+        easing = EaseOutQuint
+    )
+
+    fun <T> quickTween(durationMs: Int = ICON_MS): TweenSpec<T> = tween(
+        durationMillis = durationMs,
+        easing = EaseOutQuint
+    )
+}
+
+@Composable
+fun rememberReducedMotionEnabled(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            val scale = Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            )
+            scale == 0f
+        }.getOrDefault(false)
+    }
 }
 
 val LocalNoirAccent = staticCompositionLocalOf { NoirColors.Crimson }
 val LocalNoirAccentSoft = staticCompositionLocalOf { NoirColors.Crimson.copy(alpha = 0.16f) }
+val LocalReducedMotion = staticCompositionLocalOf { false }
 
 fun parseHexColor(hex: String, fallback: Color = NoirColors.Crimson): Color {
     return runCatching {
@@ -58,27 +164,35 @@ fun parseHexColor(hex: String, fallback: Color = NoirColors.Crimson): Color {
 @Composable
 fun noirTextFieldColors(accent: Color = LocalNoirAccent.current): TextFieldColors {
     return OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = accent,
-        unfocusedBorderColor = NoirColors.Border,
+        focusedBorderColor = Color.White.copy(alpha = 0.42f),
+        unfocusedBorderColor = NoirColors.GlassBorder,
         focusedContainerColor = NoirColors.Card,
         unfocusedContainerColor = NoirColors.Card,
         disabledContainerColor = NoirColors.SurfaceSecondary,
         focusedTextColor = NoirColors.TextPrimary,
         unfocusedTextColor = NoirColors.TextPrimary,
         cursorColor = accent,
-        focusedLabelColor = accent,
-        unfocusedLabelColor = NoirColors.TextTertiary,
-        focusedPlaceholderColor = NoirColors.TextTertiary,
-        unfocusedPlaceholderColor = NoirColors.TextTertiary,
-        focusedLeadingIconColor = accent,
-        unfocusedLeadingIconColor = NoirColors.TextTertiary,
+        focusedLabelColor = Color.White.copy(alpha = 0.85f),
+        unfocusedLabelColor = NoirColors.TextMuted,
+        focusedPlaceholderColor = NoirColors.TextMuted,
+        unfocusedPlaceholderColor = NoirColors.TextMuted,
+        focusedLeadingIconColor = Color.White,
+        unfocusedLeadingIconColor = NoirColors.TextMuted,
         focusedTrailingIconColor = NoirColors.TextSecondary,
-        unfocusedTrailingIconColor = NoirColors.TextTertiary
+        unfocusedTrailingIconColor = NoirColors.TextMuted
     )
 }
 
-private val NoirTypography = Typography(
+val NoirTypography = Typography(
     displaySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 32.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-0.8).sp,
+        color = NoirColors.TextPrimary
+    ),
+    headlineMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 26.sp,
@@ -86,67 +200,59 @@ private val NoirTypography = Typography(
         letterSpacing = (-0.5).sp,
         color = NoirColors.TextPrimary
     ),
-    headlineMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 21.sp,
-        lineHeight = 27.sp,
-        letterSpacing = (-0.3).sp,
-        color = NoirColors.TextPrimary
-    ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.2).sp,
+        fontSize = 21.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.3).sp,
         color = NoirColors.TextPrimary
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
+        fontSize = 15.sp,
         lineHeight = 20.sp,
-        letterSpacing = (-0.1).sp,
+        letterSpacing = (-0.15).sp,
         color = NoirColors.TextPrimary
     ),
     bodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 21.sp,
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
         color = NoirColors.TextSecondary
     ),
     bodySmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 17.sp,
-        color = NoirColors.TextTertiary
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        color = NoirColors.TextMuted
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.2.sp,
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.sp,
         color = NoirColors.TextPrimary
     ),
     labelSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 10.sp,
-        lineHeight = 12.sp,
-        letterSpacing = 0.4.sp,
-        color = NoirColors.TextSecondary
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 15.sp,
+        letterSpacing = 0.2.sp,
+        color = NoirColors.TextMuted
     )
 )
 
-private val NoirShapes = Shapes(
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(24.dp)
+val NoirShapes = Shapes(
+    small = RoundedCornerShape(NoirRadii.Badge),
+    medium = RoundedCornerShape(NoirRadii.Poster),
+    large = RoundedCornerShape(NoirRadii.Card),
+    extraLarge = RoundedCornerShape(NoirRadii.LargeCard)
 )
 
 @Composable
@@ -156,6 +262,9 @@ fun NoirTheme(
 ) {
     val accent = parseHexColor(accentHex)
     val accentSoft = accent.copy(alpha = 0.16f)
+    val reducedMotion = rememberReducedMotionEnabled()
+
+    // Explicit pure-black AMOLED color scheme — dynamic color overrides are intentionally disabled.
     val scheme = darkColorScheme(
         primary = accent,
         onPrimary = if (accentHex.equals("#E4E4E7", true)) Color.Black else Color.White,
@@ -163,18 +272,24 @@ fun NoirTheme(
         onSecondary = NoirColors.TextPrimary,
         background = NoirColors.Background,
         onBackground = NoirColors.TextPrimary,
-        surface = NoirColors.SurfaceSecondary,
+        surface = NoirColors.Background,
         onSurface = NoirColors.TextPrimary,
         surfaceVariant = NoirColors.Card,
         onSurfaceVariant = NoirColors.TextSecondary,
-        outline = NoirColors.Border,
-        outlineVariant = NoirColors.BorderSubtle,
+        surfaceContainerLowest = NoirColors.Background,
+        surfaceContainerLow = NoirColors.SurfaceSecondary,
+        surfaceContainer = NoirColors.Card,
+        surfaceContainerHigh = NoirColors.Elevated,
+        surfaceContainerHighest = NoirColors.Elevated,
+        outline = NoirColors.GlassBorder,
+        outlineVariant = NoirColors.Divider,
         error = NoirColors.Error
     )
 
     CompositionLocalProvider(
         LocalNoirAccent provides accent,
-        LocalNoirAccentSoft provides accentSoft
+        LocalNoirAccentSoft provides accentSoft,
+        LocalReducedMotion provides reducedMotion
     ) {
         MaterialTheme(
             colorScheme = scheme,

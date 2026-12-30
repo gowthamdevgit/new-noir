@@ -1,6 +1,10 @@
 package com.company.noir.presentation.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -22,6 +26,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -50,6 +55,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
@@ -58,6 +64,8 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LiveTv
@@ -67,8 +75,10 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
@@ -102,9 +112,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -124,14 +136,19 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.company.noir.R
 import com.company.noir.core.ExternalAudioMatcher
+import com.company.noir.core.TimeFormatters
 import com.company.noir.data.model.MediaItem
 import com.company.noir.data.model.OttProviderInfo
 import com.company.noir.data.model.WatchProgress
 import com.company.noir.presentation.theme.LocalNoirAccent
 import com.company.noir.presentation.theme.LocalNoirAccentSoft
+import com.company.noir.presentation.theme.LocalReducedMotion
 import com.company.noir.presentation.theme.NoirColors
+import com.company.noir.presentation.theme.NoirMotion
+import com.company.noir.presentation.theme.NoirRadii
 import com.company.noir.presentation.theme.parseHexColor
 import java.util.Locale
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -188,10 +205,10 @@ fun MediaBadge(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(NoirRadii.Badge))
             .background(bg)
-            .border(0.75.dp, stroke, RoundedCornerShape(5.dp))
-            .padding(horizontal = 6.dp, vertical = 2.5.dp),
+            .border(0.6.dp, stroke, RoundedCornerShape(NoirRadii.Badge))
+            .padding(horizontal = 7.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -199,7 +216,7 @@ fun MediaBadge(
             color = fg,
             fontSize = 9.5.sp,
             lineHeight = 11.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.5.sp,
             maxLines = 1,
             softWrap = false,
@@ -265,28 +282,28 @@ fun NoirFilterChip(
 ) {
     val accent = LocalNoirAccent.current
     val bg by animateColorAsState(
-        targetValue = if (selected) accent else NoirColors.Card,
-        animationSpec = tween(160),
+        targetValue = if (selected) Color.White else NoirColors.GlassBackground,
+        animationSpec = NoirMotion.quickTween(NoirMotion.ICON_MS),
         label = "chipBg"
     )
     val border by animateColorAsState(
-        targetValue = if (selected) accent else NoirColors.Border,
-        animationSpec = tween(160),
+        targetValue = if (selected) Color.White else NoirColors.GlassBorder,
+        animationSpec = NoirMotion.quickTween(NoirMotion.ICON_MS),
         label = "chipBorder"
     )
     val fg by animateColorAsState(
-        targetValue = if (selected) Color.White else NoirColors.TextSecondary,
-        animationSpec = tween(160),
+        targetValue = if (selected) Color.Black else NoirColors.TextSecondary,
+        animationSpec = NoirMotion.quickTween(NoirMotion.ICON_MS),
         label = "chipFg"
     )
 
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(CircleShape)
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(10.dp))
+            .border(0.75.dp, border, CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
@@ -637,14 +654,19 @@ fun HomeOverlayHeader(
     onProfileClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bgColor by animateColorAsState(
-        targetValue = if (isScrolled) Color(0xF2060609) else Color.Transparent,
-        animationSpec = tween(220),
-        label = "homeHeaderBg"
+    val bgAlpha by animateFloatAsState(
+        targetValue = if (isScrolled) 0.86f else 0f,
+        animationSpec = NoirMotion.quickTween(260),
+        label = "homeHeaderBgAlpha"
+    )
+    val barHeight by animateDpAsState(
+        targetValue = if (isScrolled) 50.dp else 58.dp,
+        animationSpec = NoirMotion.quickTween(260),
+        label = "homeHeaderHeight"
     )
     val borderAlpha by animateFloatAsState(
-        targetValue = if (isScrolled) 0.10f else 0f,
-        animationSpec = tween(220),
+        targetValue = if (isScrolled) 0.14f else 0f,
+        animationSpec = NoirMotion.quickTween(240),
         label = "homeHeaderBorder"
     )
 
@@ -652,88 +674,64 @@ fun HomeOverlayHeader(
         modifier = modifier
             .fillMaxWidth()
             .background(
-                if (isScrolled) {
-                    Brush.verticalGradient(listOf(bgColor, bgColor))
-                } else {
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Black.copy(alpha = 0.72f),
-                            Color.Black.copy(alpha = 0.34f),
-                            Color.Transparent
-                        )
-                    )
-                }
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = if (isScrolled) bgAlpha else 0.65f),
+                    0.7f to Color.Black.copy(alpha = if (isScrolled) bgAlpha else 0.24f),
+                    1f to Color.Black.copy(alpha = if (isScrolled) bgAlpha * 0.96f else 0f)
+                )
             )
             .statusBarsPadding()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
+                .height(barHeight)
                 .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: Official Noir PNG logo
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // Top-left: Official NOIR PNG logo
+            Image(
+                painter = painterResource(id = R.drawable.noir_logo),
+                contentDescription = "NOIR Logo",
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
+                    .size(if (isScrolled) 32.dp else 36.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onLogoClick)
-                    .padding(vertical = 2.dp, horizontal = 2.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.noir_logo),
-                    contentDescription = "NOIR Logo",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(36.dp)
-                )
-            }
+            )
 
-            // Right: Search, Notifications, Profile avatar with balanced spacing
+            // Top-right: Floating Liquid Glass circular icon buttons + circular profile avatar
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(end = 2.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                IconButton(
+                NoirGlassIconButton(
+                    icon = Icons.Outlined.Search,
+                    contentDescription = "Search",
                     onClick = onSearchClick,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(if (isScrolled) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.42f))
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = "Search",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                    size = 38.dp,
+                    iconSize = 19.dp,
+                    backgroundColor = if (isScrolled) NoirColors.GlassBackground else Color(0x660F0F0F)
+                )
                 Box {
-                    IconButton(
+                    NoirGlassIconButton(
+                        icon = Icons.Outlined.Notifications,
+                        contentDescription = "Notifications",
                         onClick = onNotificationsClick,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(if (isScrolled) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.42f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Notifications,
-                            contentDescription = "Notifications",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                        size = 38.dp,
+                        iconSize = 19.dp,
+                        backgroundColor = if (isScrolled) NoirColors.GlassBackground else Color(0x660F0F0F)
+                    )
                     if (hasNotifications) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(top = 7.dp, end = 7.dp)
+                                .padding(top = 6.dp, end = 6.dp)
                                 .size(7.dp)
                                 .clip(CircleShape)
                                 .background(LocalNoirAccent.current)
+                                .border(1.dp, Color.Black, CircleShape)
                         )
                     }
                 }
@@ -741,8 +739,9 @@ fun HomeOverlayHeader(
                     photoUrl = profilePhotoUrl,
                     initials = profileInitials,
                     colorHex = profileColorHex,
-                    size = 34.dp,
-                    cornerRadius = 11.dp,
+                    size = 36.dp,
+                    cornerRadius = 18.dp,
+                    borderWidth = 1.dp,
                     onClick = onProfileClick
                 )
             }
@@ -764,25 +763,25 @@ fun NoirTopAppBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color.Black.copy(alpha = 0.92f))
+            .background(Color(0xE6000000))
             .statusBarsPadding()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(60.dp)
-                .padding(horizontal = if (onBack != null) 6.dp else 16.dp),
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (onBack != null) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = Color.White
-                    )
-                }
-                Spacer(Modifier.width(2.dp))
+                NoirGlassIconButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    onClick = onBack,
+                    size = 38.dp,
+                    iconSize = 19.dp
+                )
+                Spacer(Modifier.width(12.dp))
             }
             Column(
                 modifier = Modifier
@@ -791,7 +790,7 @@ fun NoirTopAppBar(
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 22.sp, lineHeight = 27.sp),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis
@@ -799,8 +798,8 @@ fun NoirTopAppBar(
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NoirColors.TextTertiary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NoirColors.TextMuted,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
@@ -809,11 +808,11 @@ fun NoirTopAppBar(
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 content = actions
             )
         }
-        HorizontalDivider(color = NoirColors.Hairline, thickness = 0.5.dp)
+        HorizontalDivider(color = NoirColors.Divider, thickness = 0.5.dp)
     }
 }
 
@@ -888,242 +887,230 @@ fun NoirSectionHeader(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun NoirPosterCard(
     item: MediaItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    width: Dp? = 140.dp,
+    width: Dp? = 136.dp,
     landscape: Boolean = false,
     progressFraction: Float? = null,
     subtitle: String? = null,
     inWatchlist: Boolean = false,
-    onToggleWatchlist: (() -> Unit)? = null
+    onToggleWatchlist: (() -> Unit)? = null,
+    onPlay: (() -> Unit)? = null,
+    onToggleFavorite: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null
 ) {
     val accent = LocalNoirAccent.current
+    val haptic = LocalHapticFeedback.current
+    val reducedMotion = LocalReducedMotion.current
     val widthMod = if (width != null) modifier.width(width) else modifier.fillMaxWidth()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = spring(stiffness = 550f, dampingRatio = 0.72f),
+        targetValue = if (pressed && !reducedMotion) 0.96f else 1f,
+        animationSpec = NoirMotion.pressSpring(),
         label = "posterScale"
     )
+    var contextMenuExpanded by remember { mutableStateOf(false) }
     val imdbScore = item.ratings.imdb?.takeIf { it > 0.0 }
-    val tmdbScore = item.ratings.tmdb?.takeIf { it > 0.0 }
     val displayRating = imdbScore ?: item.primaryRating
-    val isImdbRating = imdbScore != null
-    val primaryProvider = item.ottProviders.firstOrNull()
-    val displaySub = subtitle ?: listOfNotNull(
-        item.year?.toString(),
-        primaryProvider?.providerName ?: item.origin?.sourceName?.takeIf { it.isNotBlank() }
-    ).joinToString(" · ").ifBlank { item.type.name }
+    val displaySub = subtitle ?: item.year?.toString().orEmpty()
 
-    Column(
-        modifier = widthMod
-            .scale(scale)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-    ) {
-        Box(
+    Box(modifier = widthMod) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(if (landscape) 16f / 9f else 2f / 3f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(NoirColors.Card)
-                .border(0.75.dp, NoirColors.Border, RoundedCornerShape(14.dp))
-        ) {
-            val imageUrl = if (landscape) item.backdropUrl ?: item.posterUrl else item.posterUrl ?: item.backdropUrl
-            NoirAsyncImage(
-                url = imageUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                fallbackIcon = Icons.Default.Movie,
-                fallbackText = item.title,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // Top & bottom gradient scrims for badge legibility
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.74f), Color.Transparent))
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)))
-                    )
-            )
-
-            // Top overlay row with weight-safe spacing so left badges and right rating NEVER overlap
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .padding(7.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                FlowRow(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = if (displayRating != null && displayRating > 0.0) 6.dp else 0.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    maxLines = 1
-                ) {
-                    if (item.isTamilNative || item.isTamilDubbed) {
-                        TamilAudioBadge()
-                    }
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
                 }
+                .clip(RoundedCornerShape(NoirRadii.Poster))
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        contextMenuExpanded = true
+                    }
+                )
+        ) {
+            // Pure minimal artwork — zero outer background or heavy shadows
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(if (landscape) 16f / 9f else 2f / 3f)
+                    .clip(RoundedCornerShape(NoirRadii.Poster))
+                    .background(NoirColors.Card)
+            ) {
+                val imageUrl = if (landscape) item.backdropUrl ?: item.posterUrl else item.posterUrl ?: item.backdropUrl
+                NoirAsyncImage(
+                    url = imageUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    fallbackIcon = Icons.Default.Movie,
+                    fallbackText = item.title,
+                    modifier = Modifier.fillMaxSize()
+                )
 
+                // Compact translucent rating badge (top-right only)
                 if (displayRating != null && displayRating > 0.0) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isImdbRating) Color(0xD91A1405) else Color.Black.copy(alpha = 0.76f))
-                            .border(
-                                0.75.dp,
-                                if (isImdbRating) Color(0x99F5C518) else Color.White.copy(alpha = 0.14f),
-                                RoundedCornerShape(6.dp)
-                            )
-                            .padding(horizontal = 5.dp, vertical = 2.5.dp),
+                            .align(Alignment.TopEnd)
+                            .padding(7.dp)
+                            .clip(RoundedCornerShape(NoirRadii.Badge))
+                            .background(Color(0xB3000000))
+                            .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(NoirRadii.Badge))
+                            .padding(horizontal = 6.dp, vertical = 2.5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        if (isImdbRating) {
-                            Text(
-                                text = "IMDb",
-                                color = Color(0xFFF5C518),
-                                fontSize = 8.5.sp,
-                                lineHeight = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = null,
-                                tint = NoirColors.Warning,
-                                modifier = Modifier.size(10.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = if (imdbScore != null) Color(0xFFFFD60A) else Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(9.5.dp)
+                        )
                         Text(
                             text = String.format(Locale.US, "%.1f", displayRating),
                             color = Color.White,
-                            fontSize = 9.5.sp,
+                            fontSize = 10.sp,
                             lineHeight = 11.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
                 }
-            }
 
-            // Bottom overlay: OTT platform logo + optional watchlist toggle
-            if ((primaryProvider?.logoUrl != null || onToggleWatchlist != null) && (progressFraction == null || progressFraction <= 0f)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = 7.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    if (!primaryProvider?.logoUrl.isNullOrBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color.Black.copy(alpha = 0.65f))
-                                .border(0.75.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
-                        ) {
-                            NoirAsyncImage(
-                                url = primaryProvider?.logoUrl,
-                                contentDescription = primaryProvider?.providerName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    } else {
-                        Spacer(Modifier.width(1.dp))
-                    }
-
-                    if (onToggleWatchlist != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(if (inWatchlist) accent.copy(alpha = 0.9f) else Color.Black.copy(alpha = 0.65f))
-                                .border(0.75.dp, Color.White.copy(alpha = 0.2f), CircleShape)
-                                .clickable(onClick = onToggleWatchlist),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (inWatchlist) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                                contentDescription = if (inWatchlist) "Saved" else "Save",
-                                tint = Color.White,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Optional resume progress bar
-            if (progressFraction != null && progressFraction > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(Color.White.copy(alpha = 0.18f))
-                ) {
+                // Minimal watchlist dot/toggle bottom-right when explicitly supplied
+                if (onToggleWatchlist != null && (progressFraction == null || progressFraction <= 0f)) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(progressFraction.coerceIn(0.04f, 1f))
-                            .fillMaxHeight()
-                            .background(accent)
-                    )
+                            .align(Alignment.BottomEnd)
+                            .padding(7.dp)
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(if (inWatchlist) Color.White else Color(0x990F0F0F))
+                            .border(0.6.dp, Color.White.copy(alpha = if (inWatchlist) 1f else 0.24f), CircleShape)
+                            .clickable(onClick = onToggleWatchlist),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (inWatchlist) Icons.Default.Check else Icons.Default.Add,
+                            contentDescription = if (inWatchlist) "Saved" else "Save",
+                            tint = if (inWatchlist) Color.Black else Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
+
+                // Minimal white playback progress bar
+                if (progressFraction != null && progressFraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(Color.White.copy(alpha = 0.22f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progressFraction.coerceIn(0.04f, 1f))
+                                .fillMaxHeight()
+                                .background(Color.White)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(7.dp))
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp, lineHeight = 17.sp),
+                color = NoirColors.TextPrimary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 1.dp)
+            )
+            if (displaySub.isNotBlank()) {
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = displaySub,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 14.sp),
+                    color = NoirColors.TextMuted,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 1.dp)
+                )
             }
         }
 
-        Spacer(Modifier.height(7.dp))
-        Text(
-            text = item.title,
-            style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
-            color = NoirColors.TextPrimary,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp)
-        )
-        Spacer(Modifier.height(1.dp))
-        Text(
-            text = displaySub,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp),
-            color = NoirColors.TextTertiary,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp)
-        )
+        // Long-press glass context menu
+        DropdownMenu(
+            expanded = contextMenuExpanded,
+            onDismissRequest = { contextMenuExpanded = false },
+            shape = RoundedCornerShape(18.dp),
+            containerColor = Color(0xF0141416),
+            tonalElevation = 0.dp,
+            shadowElevation = 20.dp,
+            border = BorderStroke(0.75.dp, NoirColors.GlassBorder),
+            modifier = Modifier.widthIn(min = 204.dp)
+        ) {
+            if (onPlay != null) {
+                DropdownMenuItem(
+                    leadingIcon = { Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp)) },
+                    text = { Text("Play", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium) },
+                    onClick = { contextMenuExpanded = false; onPlay() }
+                )
+            }
+            DropdownMenuItem(
+                leadingIcon = { Icon(Icons.Outlined.Info, null, tint = Color.White, modifier = Modifier.size(17.dp)) },
+                text = { Text("View Details", color = Color.White, fontSize = 14.sp) },
+                onClick = { contextMenuExpanded = false; onClick() }
+            )
+            if (onToggleWatchlist != null) {
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            if (inWatchlist) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            null,
+                            tint = if (inWatchlist) accent else Color.White,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    },
+                    text = {
+                        Text(
+                            if (inWatchlist) "Remove from Watchlist" else "Add to Watchlist",
+                            color = Color.White,
+                            fontSize = 14.sp
+                        )
+                    },
+                    onClick = { contextMenuExpanded = false; onToggleWatchlist() }
+                )
+            }
+            if (onToggleFavorite != null) {
+                DropdownMenuItem(
+                    leadingIcon = { Icon(Icons.Default.FavoriteBorder, null, tint = Color.White, modifier = Modifier.size(17.dp)) },
+                    text = { Text("Add to Favourites", color = Color.White, fontSize = 14.sp) },
+                    onClick = { contextMenuExpanded = false; onToggleFavorite() }
+                )
+            }
+            if (onShare != null) {
+                HorizontalDivider(color = NoirColors.Divider, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 4.dp))
+                DropdownMenuItem(
+                    leadingIcon = { Icon(Icons.Default.Share, null, tint = NoirColors.TextSecondary, modifier = Modifier.size(17.dp)) },
+                    text = { Text("Share", color = NoirColors.TextSecondary, fontSize = 14.sp) },
+                    onClick = { contextMenuExpanded = false; onShare() }
+                )
+            }
+        }
     }
 }
 
@@ -1254,19 +1241,23 @@ fun OttPlatformLogoCard(
 ) {
     val accent = LocalNoirAccent.current
     val haptic = LocalHapticFeedback.current
+    val reducedMotion = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(stiffness = 600f, dampingRatio = 0.7f),
+        targetValue = if (pressed && !reducedMotion) 0.93f else 1f,
+        animationSpec = NoirMotion.pressSpring(),
         label = "ottCardScale"
     )
     val providerAccent = provider.accentHex?.let { parseHexColor(it, accent) } ?: accent
 
     Column(
         modifier = modifier
-            .scale(scale)
-            .width(84.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .width(80.dp)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -1282,13 +1273,13 @@ fun OttPlatformLogoCard(
     ) {
         Box(
             modifier = Modifier
-                .size(80.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .size(76.dp)
+                .clip(RoundedCornerShape(18.dp))
                 .background(NoirColors.Card)
                 .border(
-                    width = if (isFavorite) 1.4.dp else 0.85.dp,
-                    color = if (isFavorite) providerAccent.copy(alpha = 0.85f) else NoirColors.Border,
-                    shape = RoundedCornerShape(16.dp)
+                    width = if (isFavorite) 1.25.dp else 0.6.dp,
+                    color = if (isFavorite) providerAccent.copy(alpha = 0.85f) else NoirColors.GlassBorder,
+                    shape = RoundedCornerShape(18.dp)
                 )
         ) {
             NoirAsyncImage(
@@ -1306,14 +1297,14 @@ fun OttPlatformLogoCard(
                         .padding(5.dp)
                         .size(18.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.72f)),
+                        .background(Color(0xB3000000)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Star,
                         contentDescription = "Favourite platform",
                         tint = NoirColors.Warning,
-                        modifier = Modifier.size(11.dp)
+                        modifier = Modifier.size(10.dp)
                     )
                 }
             }
@@ -1321,7 +1312,7 @@ fun OttPlatformLogoCard(
         Spacer(Modifier.height(6.dp))
         Text(
             text = provider.providerName,
-            fontSize = 11.sp,
+            fontSize = 11.5.sp,
             fontWeight = if (isFavorite) FontWeight.SemiBold else FontWeight.Medium,
             color = if (isFavorite) Color.White else NoirColors.TextSecondary,
             textAlign = TextAlign.Center,
@@ -1382,20 +1373,27 @@ fun ContinueWatchingCard(
 ) {
     val accent = LocalNoirAccent.current
     val haptic = LocalHapticFeedback.current
+    val reducedMotion = LocalReducedMotion.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !reducedMotion) 0.96f else 1f,
+        animationSpec = NoirMotion.pressSpring(),
+        label = "cwScale"
+    )
     val frac = (progress.percentage / 100.0).toFloat().coerceIn(0f, 1f)
     var menuExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
-            .width(236.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(NoirColors.Card)
-            .border(
-                width = if (selected) 1.5.dp else 0.75.dp,
-                color = if (selected) accent else NoirColors.Border,
-                shape = RoundedCornerShape(14.dp)
-            )
+            .width(248.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = {
                     if (selectionMode) onToggleSelect?.invoke() else onResume()
                 },
@@ -1409,7 +1407,11 @@ fun ContinueWatchingCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .background(NoirColors.Elevated)
+                .clip(RoundedCornerShape(NoirRadii.Card))
+                .background(NoirColors.Card)
+                .let { m ->
+                    if (selected) m.border(1.5.dp, Color.White, RoundedCornerShape(NoirRadii.Card)) else m
+                }
         ) {
             AsyncImage(
                 model = progress.backdropUrl ?: progress.posterUrl,
@@ -1421,23 +1423,31 @@ fun ContinueWatchingCard(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
-                        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent, Color.Black.copy(alpha = 0.7f)))
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.25f),
+                            0.5f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.72f)
+                        )
                     )
             )
-            Box(
+
+            // Floating Liquid Glass circular play button
+            NoirGlassSurface(
+                shape = CircleShape,
+                backgroundColor = Color(0x99101012),
+                borderColor = Color.White.copy(alpha = 0.28f),
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.92f)),
-                contentAlignment = Alignment.Center
+                    .size(44.dp)
             ) {
-                Icon(
-                    Icons.Default.PlayArrow,
-                    contentDescription = "Resume",
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = "Resume",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
 
             if (selectionMode) {
@@ -1456,83 +1466,66 @@ fun ContinueWatchingCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(7.dp)
+                        .padding(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x9E0B0B10))
-                            .border(0.6.dp, Color.White.copy(alpha = 0.2f), CircleShape)
-                            .clickable { menuExpanded = true },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Options",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
+                    NoirGlassIconButton(
+                        icon = Icons.Default.MoreVert,
+                        contentDescription = "Options",
+                        onClick = { menuExpanded = true },
+                        size = 28.dp,
+                        iconSize = 15.dp,
+                        backgroundColor = Color(0x990F0F0F),
+                        borderColor = Color.White.copy(alpha = 0.22f)
+                    )
                     DropdownMenu(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false },
-                        shape = RoundedCornerShape(16.dp),
-                        containerColor = Color(0xF5111116),
+                        shape = RoundedCornerShape(18.dp),
+                        containerColor = Color(0xF0141416),
                         tonalElevation = 0.dp,
-                        shadowElevation = 18.dp,
-                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
-                        modifier = Modifier.widthIn(min = 210.dp)
+                        shadowElevation = 20.dp,
+                        border = BorderStroke(0.75.dp, NoirColors.GlassBorder),
+                        modifier = Modifier.widthIn(min = 216.dp)
                     ) {
                         DropdownMenuItem(
-                            leadingIcon = {
-                                Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(17.dp))
-                            },
-                            text = { Text("Resume Playback", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                            leadingIcon = { Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(18.dp)) },
+                            text = { Text("Resume Playback", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium) },
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
                             onClick = { menuExpanded = false; onResume() }
                         )
                         if (onStartFromBeginning != null) {
                             DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(Icons.Default.Replay, null, tint = NoirColors.TextSecondary, modifier = Modifier.size(16.dp))
-                                },
-                                text = { Text("Start from Beginning", color = Color(0xFFE4E4E7), fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Default.Replay, null, tint = NoirColors.TextSecondary, modifier = Modifier.size(16.dp)) },
+                                text = { Text("Start from Beginning", color = Color.White, fontSize = 13.5.sp) },
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
                                 onClick = { menuExpanded = false; onStartFromBeginning() }
                             )
                         }
                         if (onViewDetails != null) {
                             DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(Icons.Default.Info, null, tint = NoirColors.TextSecondary, modifier = Modifier.size(16.dp))
-                                },
-                                text = { Text("View Details", color = Color(0xFFE4E4E7), fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Default.Info, null, tint = NoirColors.TextSecondary, modifier = Modifier.size(16.dp)) },
+                                text = { Text("View Details", color = Color.White, fontSize = 13.5.sp) },
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
                                 onClick = { menuExpanded = false; onViewDetails() }
                             )
                         }
                         if (onMarkAsWatched != null) {
                             DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(Icons.Default.CheckCircleOutline, null, tint = NoirColors.TextSecondary, modifier = Modifier.size(16.dp))
-                                },
-                                text = { Text("Mark as Watched", color = Color(0xFFE4E4E7), fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Default.CheckCircleOutline, null, tint = NoirColors.TextSecondary, modifier = Modifier.size(16.dp)) },
+                                text = { Text("Mark as Watched", color = Color.White, fontSize = 13.5.sp) },
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
                                 onClick = { menuExpanded = false; onMarkAsWatched() }
                             )
                         }
                         if (onRemove != null) {
                             HorizontalDivider(
-                                color = Color.White.copy(alpha = 0.08f),
+                                color = NoirColors.Divider,
                                 thickness = 0.5.dp,
                                 modifier = Modifier.padding(vertical = 4.dp)
                             )
                             DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(Icons.Default.DeleteOutline, null, tint = Color(0xFFF87171), modifier = Modifier.size(16.dp))
-                                },
-                                text = { Text("Remove from Continue Watching", color = Color(0xFFF87171), fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                                leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = NoirColors.Error, modifier = Modifier.size(16.dp)) },
+                                text = { Text("Remove from Continue Watching", color = NoirColors.Error, fontSize = 13.5.sp, fontWeight = FontWeight.Medium) },
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
                                 onClick = { menuExpanded = false; onRemove() }
                             )
@@ -1541,42 +1534,54 @@ fun ContinueWatchingCard(
                 }
             }
 
+            // Thin white playback progress bar
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(3.dp)
+                    .height(2.5.dp)
                     .align(Alignment.BottomCenter)
-                    .background(Color.White.copy(alpha = 0.18f))
+                    .background(Color.White.copy(alpha = 0.22f))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(frac.coerceAtLeast(0.04f))
                         .fillMaxHeight()
-                        .background(accent)
+                        .background(Color.White)
                 )
             }
         }
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
                 text = progress.title,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp),
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+                color = Color.White,
                 maxLines = 1,
                 softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
             )
-            Spacer(Modifier.height(2.dp))
-            val subtitle = if (progress.season != null && progress.episode != null) {
-                "S${progress.season} E${progress.episode} · ${progress.percentage.toInt()}% watched"
+            val remainingLabel = if (progress.durationMs > 0L) {
+                "${TimeFormatters.formatDurationMs(progress.remainingMs)} left"
             } else {
-                "${progress.percentage.toInt()}% watched"
+                "${progress.percentage.toInt()}%"
             }
             Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                color = NoirColors.TextTertiary,
+                text = if (progress.season != null && progress.episode != null) {
+                    "S${progress.season}E${progress.episode} · $remainingLabel"
+                } else {
+                    remainingLabel
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = NoirColors.TextMuted,
                 maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false
             )
         }
     }
@@ -1594,8 +1599,14 @@ fun CinematicHeroCarousel(
     onOttProviderClick: ((OttProviderInfo) -> Unit)? = null
 ) {
     if (items.isEmpty()) return
-    val accent = LocalNoirAccent.current
-    val accentSoft = LocalNoirAccentSoft.current
+    val reducedMotion = LocalReducedMotion.current
+    val configuration = LocalConfiguration.current
+    val heroHeight = remember(configuration.screenHeightDp, configuration.screenWidthDp) {
+        val isLandscape = configuration.screenWidthDp > configuration.screenHeightDp
+        if (isLandscape) (configuration.screenHeightDp * 0.72f).dp.coerceIn(300.dp, 440.dp)
+        else (configuration.screenHeightDp * 0.56f).dp.coerceIn(420.dp, 560.dp)
+    }
+
     val pagerState = rememberPagerState(pageCount = { items.size })
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1619,7 +1630,7 @@ fun CinematicHeroCarousel(
             delay(6000L)
             if (!pagerState.isScrollInProgress && isAppForeground) {
                 val next = (pagerState.currentPage + 1) % items.size
-                pagerState.animateScrollToPage(next, animationSpec = tween(520, easing = FastOutSlowInEasing))
+                pagerState.animateScrollToPage(next, animationSpec = tween(NoirMotion.HERO_MS, easing = NoirMotion.EaseOutQuint))
             }
         }
     }
@@ -1627,11 +1638,12 @@ fun CinematicHeroCarousel(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(NoirColors.SurfaceSecondary)
-            .height(446.dp)
+            .background(NoirColors.Background)
+            .height(heroHeight)
     ) {
         HorizontalPager(
             state = pagerState,
+            beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val item = items[page]
@@ -1639,10 +1651,9 @@ fun CinematicHeroCarousel(
             val imdbScore = item.ratings.imdb?.takeIf { it > 0.0 }
             val tmdbScore = item.ratings.tmdb?.takeIf { it > 0.0 }
             val heroProvider = item.ottProviders.firstOrNull()
-            val origLangDisplay = item.originalLanguage
-                ?.takeIf { it.isNotBlank() }
-                ?.let { ExternalAudioMatcher.languageDisplayName(it) }
-                ?.takeUnless { it == "Unknown" }
+            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).coerceIn(-1f, 1f)
+            val imageScale = if (reducedMotion) 1f else 1.04f - (abs(pageOffset) * 0.04f)
+            val imageParallaxX = if (reducedMotion) 0f else pageOffset * 48f
 
             Box(modifier = Modifier.fillMaxSize()) {
                 NoirAsyncImage(
@@ -1650,150 +1661,106 @@ fun CinematicHeroCarousel(
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     fallbackIcon = Icons.Default.Movie,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = imageScale
+                            scaleY = imageScale
+                            translationX = imageParallaxX
+                        }
                 )
-                // Smooth top + bottom + left cinematic AMOLED gradients
+                // Smooth top + bottom fade straight into pure #000000
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.56f),
-                                0.30f to Color.Black.copy(alpha = 0.14f),
-                                0.62f to Color.Black.copy(alpha = 0.62f),
+                                0f to Color.Black.copy(alpha = 0.48f),
+                                0.25f to Color.Transparent,
+                                0.52f to Color.Black.copy(alpha = 0.24f),
+                                0.78f to Color.Black.copy(alpha = 0.76f),
                                 1f to NoirColors.Background
-                            )
-                        )
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.84f),
-                                    Color.Black.copy(alpha = 0.32f),
-                                    Color.Transparent
-                                )
                             )
                         )
                 )
 
                 Column(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
+                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, bottom = 36.dp, top = 76.dp)
+                        .padding(start = 20.dp, end = 20.dp, bottom = 36.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (!heroProvider?.logoUrl.isNullOrBlank()) {
-                            Row(
+                    if (!heroProvider?.logoUrl.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0x880F0F0F))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                                .clickable(enabled = onOttProviderClick != null && heroProvider != null) {
+                                    heroProvider?.let { onOttProviderClick?.invoke(it) }
+                                }
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            AsyncImage(
+                                model = heroProvider?.logoUrl,
+                                contentDescription = heroProvider?.providerName,
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(Color.Black.copy(alpha = 0.72f))
-                                    .border(0.75.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(7.dp))
-                                    .clickable(enabled = onOttProviderClick != null && heroProvider != null) {
-                                        heroProvider?.let { onOttProviderClick?.invoke(it) }
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                AsyncImage(
-                                    model = heroProvider?.logoUrl,
-                                    contentDescription = heroProvider?.providerName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                )
-                                Text(
-                                    text = heroProvider?.providerName.orEmpty(),
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    maxLines = 1
-                                )
-                            }
+                                    .size(15.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                            Text(
+                                text = heroProvider?.providerName.orEmpty(),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White,
+                                maxLines = 1
+                            )
                         }
-                        if (item.isTamilNative || item.isTamilDubbed) TamilAudioBadge()
-                        if (imdbScore != null) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(Color(0xD91A1405))
-                                    .border(0.75.dp, Color(0x99F5C518), RoundedCornerShape(5.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = "IMDb",
-                                    color = Color(0xFFF5C518),
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Text(
-                                    text = String.format(Locale.US, "%.1f", imdbScore),
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        } else if (tmdbScore != null) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(Color.Black.copy(alpha = 0.74f))
-                                    .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(5.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(Icons.Default.Star, null, tint = NoirColors.Warning, modifier = Modifier.size(11.dp))
-                                Text(
-                                    text = "TMDB ${String.format(Locale.US, "%.1f", tmdbScore)}",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        item.year?.let { MediaBadge(it.toString()) }
-                        origLangDisplay?.let { MediaBadge(it, tone = BadgeTone.MUTED) }
+                        Spacer(Modifier.height(10.dp))
                     }
 
-                    Spacer(Modifier.height(10.dp))
                     if (!item.logoUrl.isNullOrBlank()) {
                         AsyncImage(
                             model = item.logoUrl,
                             contentDescription = item.title,
                             contentScale = ContentScale.Fit,
-                            alignment = Alignment.CenterStart,
+                            alignment = Alignment.Center,
                             modifier = Modifier
-                                .fillMaxWidth(0.74f)
-                                .heightIn(max = 64.dp)
+                                .fillMaxWidth(0.72f)
+                                .heightIn(max = 76.dp)
                                 .clickable { onDetails(item) }
                         )
                     } else {
                         Text(
                             text = item.title,
-                            style = MaterialTheme.typography.displaySmall.copy(fontSize = 25.sp, lineHeight = 30.sp),
+                            style = MaterialTheme.typography.displaySmall.copy(fontSize = 30.sp, lineHeight = 35.sp),
+                            textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.clickable { onDetails(item) }
                         )
                     }
 
-                    if (item.genres.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
+                    val metaParts = buildList {
+                        item.year?.let { add(it.toString()) }
+                        val ratingVal = imdbScore ?: tmdbScore
+                        if (ratingVal != null && ratingVal > 0.0) {
+                            val label = if (imdbScore != null) "IMDb ${String.format(Locale.US, "%.1f", ratingVal)}" else "★ ${String.format(Locale.US, "%.1f", ratingVal)}"
+                            add(label)
+                        }
+                        item.genres.take(2).forEach { add(it) }
+                    }
+                    if (metaParts.isNotEmpty()) {
                         Text(
-                            text = item.genres.take(3).joinToString("  ·  "),
+                            text = metaParts.joinToString("  •  "),
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = Color(0xFFD4D4D8),
+                            color = Color.White.copy(alpha = 0.82f),
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1803,95 +1770,89 @@ fun CinematicHeroCarousel(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = item.overview,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
-                            color = Color(0xD9D4D4D8),
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                            color = NoirColors.TextSecondary,
+                            textAlign = TextAlign.Center,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp)
                         )
                     }
 
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(16.dp))
+                    // [ Play ] (White Capsule)  [ + My List ] (Liquid Glass Capsule)  [ i ] (Circular Glass)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
+                        NoirWhiteCapsuleButton(
+                            text = "Play",
+                            leadingIcon = Icons.Default.PlayArrow,
                             onClick = { onPlay(item) },
-                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                            modifier = Modifier.height(42.dp)
+                            minHeight = 48.dp,
+                            modifier = Modifier.widthIn(min = 128.dp)
+                        )
+                        NoirGlassButton(
+                            onClick = { onToggleWatchlist(item) },
+                            shape = CircleShape,
+                            backgroundColor = if (saved) Color.White.copy(alpha = 0.22f) else NoirColors.GlassBackground,
+                            borderColor = if (saved) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.30f),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "Play",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        Surface(
-                            onClick = { onDetails(item) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color.White.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-                            modifier = Modifier.height(42.dp)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                AnimatedContent(
+                                    targetState = saved,
+                                    transitionSpec = { fadeIn(NoirMotion.quickTween(160)) togetherWith fadeOut(NoirMotion.quickTween(120)) },
+                                    label = "myListIcon"
+                                ) { isSaved ->
+                                    Icon(
+                                        imageVector = if (isSaved) Icons.Default.Check else Icons.Default.Add,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                                 Text(
-                                    text = "More Details",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    text = if (saved) "In List" else "My List",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = Color.White,
                                     maxLines = 1,
                                     softWrap = false
                                 )
                             }
                         }
-                        Surface(
-                            onClick = { onToggleWatchlist(item) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (saved) accentSoft else Color.White.copy(alpha = 0.12f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (saved) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.2f)
-                            ),
-                            modifier = Modifier.size(42.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (saved) Icons.Default.Check else Icons.Default.Bookmark,
-                                    contentDescription = if (saved) "Saved" else "Add to Watchlist",
-                                    tint = if (saved) accent else Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                        NoirGlassIconButton(
+                            icon = Icons.Outlined.Info,
+                            contentDescription = "Info",
+                            onClick = { onDetails(item) },
+                            size = 48.dp,
+                            iconSize = 21.dp,
+                            borderColor = Color.White.copy(alpha = 0.30f)
+                        )
                     }
                 }
             }
         }
 
-        // Smooth pill dot indicators
+        // Animated capsule page indicators centered at bottom
         if (items.size > 1) {
             Row(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 18.dp, bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items.indices.forEach { idx ->
                     val selected = pagerState.currentPage == idx
                     val dotWidth by animateDpAsState(
-                        targetValue = if (selected) 20.dp else 6.dp,
-                        animationSpec = spring(stiffness = 500f),
+                        targetValue = if (selected) 22.dp else 6.dp,
+                        animationSpec = NoirMotion.tabSpring(),
                         label = "dotWidth"
                     )
                     Box(
@@ -1899,7 +1860,7 @@ fun CinematicHeroCarousel(
                             .height(5.dp)
                             .width(dotWidth)
                             .clip(CircleShape)
-                            .background(if (selected) accent else Color.White.copy(alpha = 0.35f))
+                            .background(if (selected) Color.White else Color.White.copy(alpha = 0.32f))
                             .clickable {
                                 scope.launch { pagerState.animateScrollToPage(idx) }
                             }
@@ -2110,7 +2071,6 @@ fun NoirSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalNoirAccent.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -2126,7 +2086,7 @@ fun NoirSwitchRow(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -2134,8 +2094,8 @@ fun NoirSwitchRow(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NoirColors.TextTertiary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NoirColors.TextMuted,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -2146,11 +2106,11 @@ fun NoirSwitchRow(
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = accent,
-                checkedBorderColor = accent,
-                uncheckedThumbColor = NoirColors.TextSecondary,
-                uncheckedTrackColor = NoirColors.Elevated,
-                uncheckedBorderColor = NoirColors.Border
+                checkedTrackColor = NoirColors.Success,
+                checkedBorderColor = Color.Transparent,
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = Color(0xFF39393D),
+                uncheckedBorderColor = Color.Transparent
             )
         )
     }
@@ -2170,81 +2130,126 @@ val PRIMARY_NAV_TABS = listOf(
     NavTabItem("profile", "Profile", Icons.Default.Person)
 )
 
+/**
+ * Floating iOS 26 Liquid Glass capsule bottom navigation bar.
+ * Features an animated spring-sliding translucent selection capsule, subtle specular edge
+ * reflection, light haptic feedback, and active-tab scroll-to-top reselection.
+ */
 @Composable
 fun FloatingBottomNavBar(
     currentRoute: String,
     onSelectRoute: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onReselectRoute: ((String) -> Unit)? = null
 ) {
-    val accent = LocalNoirAccent.current
-    val accentSoft = LocalNoirAccentSoft.current
+    val haptic = LocalHapticFeedback.current
+    val reducedMotion = LocalReducedMotion.current
+    val activeIndex = remember(currentRoute) {
+        PRIMARY_NAV_TABS.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 18.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
+        NoirGlassSurface(
+            shape = CircleShape,
+            backgroundColor = Color(0xB8101012),
+            borderColor = Color.White.copy(alpha = 0.22f),
+            borderWidth = 0.75.dp,
+            elevation = 22.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 440.dp),
-            shape = RoundedCornerShape(20.dp),
-            color = NoirColors.GlassSurface,
-            border = BorderStroke(1.dp, NoirColors.Border),
-            shadowElevation = 18.dp
+                .widthIn(max = 440.dp)
+                .height(66.dp)
         ) {
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxSize()
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
-                PRIMARY_NAV_TABS.forEach { tab ->
-                    val active = currentRoute == tab.route
-                    val tabBg by animateColorAsState(
-                        targetValue = if (active) accentSoft else Color.Transparent,
-                        animationSpec = tween(180),
-                        label = "navBg"
-                    )
-                    val tabFg by animateColorAsState(
-                        targetValue = if (active) accent else NoirColors.TextTertiary,
-                        animationSpec = tween(180),
-                        label = "navFg"
-                    )
+                val tabWidth = maxWidth / PRIMARY_NAV_TABS.size
+                val indicatorOffset by animateDpAsState(
+                    targetValue = tabWidth * activeIndex,
+                    animationSpec = if (reducedMotion) tween(0) else NoirMotion.tabSpring(),
+                    label = "navCapsuleOffset"
+                )
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(tabBg)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { onSelectRoute(tab.route) }
-                            .padding(vertical = 8.dp, horizontal = 2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            tint = tabFg,
-                            modifier = Modifier.size(20.dp)
+                // Animated translucent Liquid Glass selection capsule
+                Box(
+                    modifier = Modifier
+                        .offset(x = indicatorOffset)
+                        .width(tabWidth)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(0.6.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PRIMARY_NAV_TABS.forEach { tab ->
+                        val active = currentRoute == tab.route
+                        val tabFg by animateColorAsState(
+                            targetValue = if (active) Color.White else NoirColors.TextMuted,
+                            animationSpec = NoirMotion.quickTween(NoirMotion.ICON_MS),
+                            label = "navFg"
                         )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = tab.label,
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            color = tabFg,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (active && !reducedMotion) 1.08f else 1f,
+                            animationSpec = NoirMotion.tabSpring(),
+                            label = "navIconScale"
                         )
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (active) {
+                                        onReselectRoute?.invoke(tab.route)
+                                    } else {
+                                        onSelectRoute(tab.route)
+                                    }
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = tabFg,
+                                modifier = Modifier
+                                    .size(21.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
+                            )
+                            if (active) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = tab.label,
+                                    fontSize = 10.sp,
+                                    lineHeight = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }

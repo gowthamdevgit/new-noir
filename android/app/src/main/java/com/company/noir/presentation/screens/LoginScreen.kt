@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -73,15 +74,13 @@ fun LoginScreen(
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
-    var acceptedTerms by rememberSaveable { mutableStateOf(false) }
-    var termsError by remember { mutableStateOf<String?>(null) }
     var showTermsDialog by remember { mutableStateOf(false) }
     var showForgotDialog by remember { mutableStateOf(false) }
     var resetConfirmation by remember { mutableStateOf<String?>(null) }
 
     val emailInvalid = email.isNotBlank() && !SyncHelpers.isValidEmail(email)
     val fieldsValid = SyncHelpers.isValidEmail(email) && password.length >= 6
-    val canSubmit = !isBusy && fieldsValid && acceptedTerms
+    val canSubmit = !isBusy && fieldsValid
 
     NoirAuthScaffold(
         topTitle = "Sign In",
@@ -138,7 +137,7 @@ fun LoginScreen(
                 keyboardType = KeyboardType.Email,
                 imeAction = ImeAction.Next
             ),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = noirTextFieldColors(accent),
             modifier = Modifier.fillMaxWidth()
         )
@@ -171,14 +170,12 @@ fun LoginScreen(
             keyboardActions = KeyboardActions(
                 onDone = {
                     focusManager.clearFocus()
-                    if (!acceptedTerms) {
-                        termsError = "Please tick the Terms & Conditions checkbox before signing in."
-                    } else if (canSubmit) {
+                    if (canSubmit) {
                         viewModel.signInEmail(email, password, onAuthenticated)
                     }
                 }
             ),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = noirTextFieldColors(accent),
             modifier = Modifier.fillMaxWidth()
         )
@@ -191,40 +188,31 @@ fun LoginScreen(
                 Text(
                     text = "Forgot password?",
                     fontSize = 12.5.sp,
-                    color = accent,
+                    color = NoirColors.TextSecondary,
                     fontWeight = FontWeight.Medium
                 )
             }
         }
 
-        TermsAgreementRow(
-            checked = acceptedTerms,
-            onCheckedChange = {
-                acceptedTerms = it
-                if (it) termsError = null
-            },
-            errorText = termsError,
-            onOpenTerms = { showTermsDialog = true }
-        )
-
         Button(
             onClick = {
                 focusManager.clearFocus()
-                if (!acceptedTerms) {
-                    termsError = "Please accept the Terms & Conditions and Privacy Policy to sign in."
-                } else {
-                    viewModel.signInEmail(email, password, onAuthenticated)
-                }
+                viewModel.signInEmail(email, password, onAuthenticated)
             },
-            enabled = !isBusy && fieldsValid && acceptedTerms,
-            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
-            shape = RoundedCornerShape(14.dp),
+            enabled = canSubmit,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.White,
+                contentColor = Color.Black,
+                disabledContainerColor = Color.White.copy(alpha = 0.24f),
+                disabledContentColor = Color.Black.copy(alpha = 0.45f)
+            ),
+            shape = CircleShape,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(50.dp)
         ) {
             if (isBusy) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                CircularProgressIndicator(color = Color.Black, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
             } else {
                 Text("Sign In", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1)
             }
@@ -235,30 +223,24 @@ fun LoginScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            HorizontalDivider(modifier = Modifier.weight(1f), color = NoirColors.BorderSubtle, thickness = 0.75.dp)
+            HorizontalDivider(modifier = Modifier.weight(1f), color = NoirColors.Divider, thickness = 0.5.dp)
             Text("OR", style = MaterialTheme.typography.labelSmall, color = NoirColors.TextTertiary)
-            HorizontalDivider(modifier = Modifier.weight(1f), color = NoirColors.BorderSubtle, thickness = 0.75.dp)
+            HorizontalDivider(modifier = Modifier.weight(1f), color = NoirColors.Divider, thickness = 0.5.dp)
         }
 
         OutlinedButton(
-            onClick = {
-                if (!acceptedTerms) {
-                    termsError = "Please accept the Terms & Conditions and Privacy Policy before continuing with Google."
-                } else {
-                    viewModel.signInGoogle(context, onAuthenticated)
-                }
-            },
+            onClick = { viewModel.signInGoogle(context, onAuthenticated) },
             enabled = !isBusy,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, NoirColors.Border),
+            shape = CircleShape,
+            border = BorderStroke(0.75.dp, NoirColors.GlassBorder),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(50.dp)
         ) {
             Text(
                 text = if (diagnostics.hasWebClientId) "Continue with Google" else "Continue with Google (Setup Needed)",
                 color = Color.White,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
         }
@@ -279,8 +261,21 @@ fun LoginScreen(
             TextButton(onClick = onNavigateToRegister) {
                 Text(
                     text = "Create Account",
-                    color = accent,
-                    fontWeight = FontWeight.Bold
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            TextButton(onClick = { showTermsDialog = true }) {
+                Text(
+                    text = "Terms & Privacy Policy",
+                    fontSize = 11.5.sp,
+                    color = NoirColors.TextTertiary
                 )
             }
         }
@@ -302,11 +297,7 @@ fun LoginScreen(
 
     if (showTermsDialog) {
         TermsAndPrivacyDialog(
-            onAccept = {
-                acceptedTerms = true
-                termsError = null
-                showTermsDialog = false
-            },
+            onAccept = { showTermsDialog = false },
             onDismiss = { showTermsDialog = false }
         )
     }

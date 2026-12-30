@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -79,11 +81,13 @@ import com.company.noir.presentation.screens.ProfileSelectionScreen
 import com.company.noir.presentation.screens.RegisterScreen
 import com.company.noir.presentation.screens.SavedAudioScreen
 import com.company.noir.presentation.screens.SettingsScreen
-import com.company.noir.presentation.theme.LocalNoirAccent
+import androidx.compose.ui.text.font.FontWeight
 import com.company.noir.presentation.theme.NoirColors
+import com.company.noir.presentation.theme.NoirMotion
+import com.company.noir.presentation.theme.NoirRadii
 import com.company.noir.presentation.theme.NoirTheme
+import com.company.noir.presentation.theme.rememberReducedMotionEnabled
 import com.company.noir.presentation.viewmodel.MainViewModel
-import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
 
@@ -138,6 +142,11 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
     val toastMessage by viewModel.toastMessage.collectAsState()
     val topNotification by NoirTopNotificationManager.current.collectAsState()
     var pendingExternalAudio by remember { mutableStateOf<StreamSource?>(null) }
+    val reducedMotion = rememberReducedMotionEnabled()
+    var homeScrollTrigger by remember { mutableIntStateOf(0) }
+    var exploreScrollTrigger by remember { mutableIntStateOf(0) }
+    var liveScrollTrigger by remember { mutableIntStateOf(0) }
+    var libraryScrollTrigger by remember { mutableIntStateOf(0) }
 
     // Auth-first navigation guard: logged-out users cannot access Home or protected screens
     LaunchedEffect(isAuthenticated, currentRoute) {
@@ -203,11 +212,13 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
         NavHost(
             navController = navController,
             startDestination = initialStartRoute,
-            modifier = Modifier.fillMaxSize(),
-            enterTransition = { fadeIn(animationSpec = tween(220)) },
-            exitTransition = { fadeOut(animationSpec = tween(180)) },
-            popEnterTransition = { fadeIn(animationSpec = tween(220)) },
-            popExitTransition = { fadeOut(animationSpec = tween(180)) }
+            modifier = Modifier
+                .fillMaxSize()
+                .background(NoirColors.Background),
+            enterTransition = { fadeIn(animationSpec = NoirMotion.navTween(reducedMotion)) },
+            exitTransition = { fadeOut(animationSpec = NoirMotion.quickTween(reducedMotion)) },
+            popEnterTransition = { fadeIn(animationSpec = NoirMotion.navTween(reducedMotion)) },
+            popExitTransition = { fadeOut(animationSpec = NoirMotion.quickTween(reducedMotion)) }
         ) {
             composable(NoirRoutes.HOME) {
                 HomeScreen(
@@ -229,7 +240,8 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                         navController.navigate(NoirRoutes.OTT_PROVIDER)
                     },
                     onOpenProfile = { navController.navigate(NoirRoutes.PROFILE) },
-                    onOpenIntegrations = { navController.navigate(NoirRoutes.INTEGRATIONS) }
+                    onOpenIntegrations = { navController.navigate(NoirRoutes.INTEGRATIONS) },
+                    scrollToTopTrigger = homeScrollTrigger
                 )
             }
             composable(NoirRoutes.EXPLORE) {
@@ -239,7 +251,8 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                         viewModel.openDetails(item)
                         navController.navigate(NoirRoutes.DETAILS)
                     },
-                    onOpenAnime = { navController.navigate(NoirRoutes.ANIME) }
+                    onOpenAnime = { navController.navigate(NoirRoutes.ANIME) },
+                    scrollToTopTrigger = exploreScrollTrigger
                 )
             }
             composable(NoirRoutes.ANIME) {
@@ -258,7 +271,8 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                     onPlayChannel = { channel ->
                         viewModel.playLiveChannel(channel)
                         navController.navigate(NoirRoutes.PLAYER)
-                    }
+                    },
+                    scrollToTopTrigger = liveScrollTrigger
                 )
             }
             composable(NoirRoutes.LIBRARY) {
@@ -267,7 +281,8 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                     onOpenDetails = { item ->
                         viewModel.openDetails(item)
                         navController.navigate(NoirRoutes.DETAILS)
-                    }
+                    },
+                    scrollToTopTrigger = libraryScrollTrigger
                 )
             }
             composable(NoirRoutes.DETAILS) {
@@ -413,7 +428,7 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
 
         AnimatedVisibility(
             visible = currentRoute in NoirRoutes.PRIMARY_TABS,
-            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+            enter = fadeIn(NoirMotion.quickTween(reducedMotion)) + slideInVertically(NoirMotion.sheetSpring(reducedMotion)) { it / 2 },
             exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
@@ -426,6 +441,14 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                             launchSingleTop = true
                             restoreState = true
                         }
+                    }
+                },
+                onReselectRoute = { route ->
+                    when (route) {
+                        NoirRoutes.HOME -> homeScrollTrigger++
+                        NoirRoutes.EXPLORE -> exploreScrollTrigger++
+                        NoirRoutes.LIVE -> liveScrollTrigger++
+                        NoirRoutes.LIBRARY -> libraryScrollTrigger++
                     }
                 }
             )
@@ -484,10 +507,11 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
         resumePrompt?.let { prompt ->
             AlertDialog(
                 onDismissRequest = { viewModel.dismissResumePrompt() },
-                containerColor = NoirColors.SurfaceSecondary,
+                shape = RoundedCornerShape(NoirRadii.LargeCard),
+                containerColor = NoirColors.Surface,
                 titleContentColor = Color.White,
                 textContentColor = NoirColors.TextSecondary,
-                title = { Text("Continue watching?") },
+                title = { Text("Continue watching?", fontWeight = FontWeight.SemiBold) },
                 text = {
                     val label = if (prompt.season != null && prompt.episode != null) {
                         "${prompt.media.title} (S${prompt.season} E${prompt.episode})"
@@ -498,35 +522,38 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                 },
                 dismissButton = {
                     TextButton(onClick = { viewModel.confirmResumePrompt(resumeFromSaved = false) }) {
-                        Text("Start from Beginning", color = Color.White)
+                        Text("Start from Beginning", color = NoirColors.TextSecondary)
                     }
                 },
                 confirmButton = {
                     Button(
                         onClick = { viewModel.confirmResumePrompt(resumeFromSaved = true) },
+                        shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = LocalNoirAccent.current,
-                            contentColor = Color.White
+                            containerColor = Color.White,
+                            contentColor = Color.Black
                         )
                     ) {
-                        Text("Resume from ${TimeFormatters.formatDurationMs(prompt.savedPositionMs)}")
+                        Text(
+                            text = "Resume ${TimeFormatters.formatDurationMs(prompt.savedPositionMs)}",
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             )
         }
 
-        // Branded Noir Splash Overlay displaying the official PNG logo cleanly after system splash
+        // Instant AMOLED fade-out splash once first frame composes (zero artificial startup delay)
         var showSplash by rememberSaveable { mutableStateOf(true) }
         LaunchedEffect(Unit) {
             if (showSplash) {
-                delay(620)
                 showSplash = false
             }
         }
         AnimatedVisibility(
             visible = showSplash,
-            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.94f, animationSpec = tween(220)),
-            exit = fadeOut(tween(300))
+            enter = fadeIn(tween(80)),
+            exit = fadeOut(tween(240, easing = NoirMotion.EaseOutQuint))
         ) {
             Box(
                 modifier = Modifier
@@ -539,7 +566,7 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                     contentDescription = "NOIR",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .size(136.dp)
+                        .size(124.dp)
                         .clip(RoundedCornerShape(28.dp))
                 )
             }

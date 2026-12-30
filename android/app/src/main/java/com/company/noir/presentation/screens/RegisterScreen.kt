@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -133,7 +134,7 @@ fun RegisterScreen(
                     capitalization = KeyboardCapitalization.Words,
                     imeAction = ImeAction.Next
                 ),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = noirTextFieldColors(accent),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -157,7 +158,7 @@ fun RegisterScreen(
                     keyboardType = KeyboardType.Email,
                     imeAction = ImeAction.Next
                 ),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = noirTextFieldColors(accent),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -187,7 +188,7 @@ fun RegisterScreen(
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Next
                 ),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = noirTextFieldColors(accent),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -240,7 +241,7 @@ fun RegisterScreen(
                         }
                     }
                 ),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = noirTextFieldColors(accent),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -274,14 +275,19 @@ fun RegisterScreen(
                     }
                 },
                 enabled = canSubmit,
-                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
-                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White,
+                    contentColor = Color.Black,
+                    disabledContainerColor = Color.White.copy(alpha = 0.24f),
+                    disabledContentColor = Color.Black.copy(alpha = 0.45f)
+                ),
+                shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
             ) {
                 if (isBusy) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                    CircularProgressIndicator(color = Color.Black, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
                 } else {
                     Text("Create Account", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1)
                 }
@@ -292,9 +298,9 @@ fun RegisterScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                HorizontalDivider(modifier = Modifier.weight(1f), color = NoirColors.BorderSubtle, thickness = 0.75.dp)
+                HorizontalDivider(modifier = Modifier.weight(1f), color = NoirColors.Divider, thickness = 0.5.dp)
                 Text("OR", style = MaterialTheme.typography.labelSmall, color = NoirColors.TextTertiary)
-                HorizontalDivider(modifier = Modifier.weight(1f), color = NoirColors.BorderSubtle, thickness = 0.75.dp)
+                HorizontalDivider(modifier = Modifier.weight(1f), color = NoirColors.Divider, thickness = 0.5.dp)
             }
 
             OutlinedButton(
@@ -306,16 +312,16 @@ fun RegisterScreen(
                     }
                 },
                 enabled = !isBusy,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, NoirColors.Border),
+                shape = CircleShape,
+                border = BorderStroke(0.75.dp, NoirColors.GlassBorder),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(50.dp)
             ) {
                 Text(
                     text = if (diagnostics.hasWebClientId) "Sign up with Google" else "Sign up with Google (Setup Needed)",
                     color = Color.White,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1
                 )
             }
@@ -335,8 +341,8 @@ fun RegisterScreen(
             TextButton(onClick = onNavigateToLogin) {
                 Text(
                     text = "Sign In",
-                    color = accent,
-                    fontWeight = FontWeight.Bold
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }

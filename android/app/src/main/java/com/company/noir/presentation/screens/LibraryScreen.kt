@@ -22,7 +22,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,13 +65,27 @@ import com.company.noir.presentation.viewmodel.MainViewModel
 @Composable
 fun LibraryScreen(
     viewModel: MainViewModel,
-    onOpenDetails: (MediaItem) -> Unit
+    onOpenDetails: (MediaItem) -> Unit,
+    scrollToTopTrigger: Int = 0
 ) {
     val watchlist by viewModel.watchlist.collectAsState()
     val favorites by viewModel.favorites.collectAsState()
     val history by viewModel.watchHistory.collectAsState()
     val accent = LocalNoirAccent.current
     var tab by remember { mutableStateOf("Watchlist") }
+    val watchlistGridState = rememberLazyGridState()
+    val favoritesGridState = rememberLazyGridState()
+    val historyListState = rememberLazyListState()
+
+    LaunchedEffect(scrollToTopTrigger) {
+        if (scrollToTopTrigger > 0) {
+            when (tab) {
+                "Watchlist" -> watchlistGridState.animateScrollToItem(0)
+                "Favorites" -> favoritesGridState.animateScrollToItem(0)
+                "History" -> historyListState.animateScrollToItem(0)
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -132,13 +149,14 @@ fun LibraryScreen(
                     )
                 } else {
                     LazyVerticalGrid(
+                        state = watchlistGridState,
                         columns = GridCells.Adaptive(minSize = 148.dp),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 112.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(watchlist, key = { it.id }) { item ->
+                        items(watchlist, key = { it.id }, contentType = { "poster_card" }) { item ->
                             NoirPosterCard(item = item, width = null, onClick = { onOpenDetails(item) })
                         }
                     }
@@ -153,13 +171,14 @@ fun LibraryScreen(
                     )
                 } else {
                     LazyVerticalGrid(
+                        state = favoritesGridState,
                         columns = GridCells.Adaptive(minSize = 148.dp),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 112.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(favorites, key = { it.id }) { item ->
+                        items(favorites, key = { it.id }, contentType = { "poster_card" }) { item ->
                             NoirPosterCard(item = item, width = null, onClick = { onOpenDetails(item) })
                         }
                     }
@@ -174,11 +193,12 @@ fun LibraryScreen(
                     )
                 } else {
                     LazyColumn(
+                        state = historyListState,
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 112.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(history, key = { it.uniqueKey }) { prog ->
+                        items(history, key = { it.uniqueKey }, contentType = { "history_row" }) { prog ->
                             val frac = (prog.percentage / 100.0).toFloat().coerceIn(0f, 1f)
                             Row(
                                 modifier = Modifier

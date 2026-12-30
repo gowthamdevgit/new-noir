@@ -123,16 +123,16 @@ fun NoirAuthScaffold(
             .fillMaxSize()
             .background(NoirColors.Background)
     ) {
-        // Subtle AMOLED cinematic ambient glow behind header
+        // Ultra-subtle neutral AMOLED specular sheen behind header
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(260.dp)
+                .height(220.dp)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            accent.copy(alpha = 0.14f),
-                            accent.copy(alpha = 0.04f),
+                            Color.White.copy(alpha = 0.06f),
+                            Color.White.copy(alpha = 0.015f),
                             Color.Transparent
                         )
                     )
@@ -174,8 +174,8 @@ fun NoirAuthScaffold(
                         modifier = Modifier
                             .size(68.dp)
                             .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0xFF0A0A0E))
-                            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(18.dp)),
+                            .background(Color(0xFF0A0A0A))
+                            .border(0.75.dp, NoirColors.GlassBorder, RoundedCornerShape(18.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Image(
@@ -205,10 +205,10 @@ fun NoirAuthScaffold(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(NoirColors.SurfaceSecondary)
-                        .border(0.75.dp, NoirColors.Border, RoundedCornerShape(20.dp))
-                        .padding(18.dp),
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(NoirColors.Surface)
+                        .border(0.75.dp, NoirColors.GlassBorder, RoundedCornerShape(24.dp))
+                        .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     content = content
                 )
