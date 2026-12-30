@@ -150,20 +150,30 @@ class ProgressiveMkaDataSource(
         }
         val r = RandomAccessFile(file, "r")
         raf = r
+        val fileLen = file.length()
         currentPos = dataSpec.position.coerceAtLeast(0L)
+        if (handle.isCompleted && currentPos > fileLen) {
+            currentPos = fileLen
+        }
         r.seek(currentPos)
         opened = true
         transferStarted(dataSpec)
-        return C.LENGTH_UNSET.toLong()
+        return if (handle.isCompleted && fileLen > 0L) {
+            val remaining = (fileLen - currentPos).coerceAtLeast(0L)
+            remaining
+        } else {
+            C.LENGTH_UNSET.toLong()
+        }
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
         val r = raf ?: return C.RESULT_END_OF_INPUT
 
-        val waitDeadlineMs = System.currentTimeMillis() + 20_000L
+        val waitDeadlineMs = System.currentTimeMillis() + 8_000L
         while (true) {
             if (handle.isFailed) {
+                android.util.Log.e("NOIR_AUDIO_DATASOURCE", "Progressive read failed at pos=$currentPos: ${handle.failureReason}")
                 throw IOException(handle.failureReason ?: "External audio extraction interrupted")
             }
             val safeEnd = handle.muxer.safeReadableBytes
@@ -179,13 +189,15 @@ class ProgressiveMkaDataSource(
                 }
             }
             if (handle.isCompleted && currentPos >= handle.muxer.safeReadableBytes) {
+                android.util.Log.d("NOIR_AUDIO_DATASOURCE", "Progressive EOF reached cleanly at pos=$currentPos safeEnd=$safeEnd")
                 return C.RESULT_END_OF_INPUT
             }
             if (System.currentTimeMillis() > waitDeadlineMs) {
-                throw IOException("Timed out waiting for external audio buffer")
+                android.util.Log.w("NOIR_AUDIO_DATASOURCE", "Progressive read timed out at pos=$currentPos safeEnd=$safeEnd completed=${handle.isCompleted}")
+                throw IOException("Timed out waiting for external audio buffer at byte $currentPos")
             }
             try {
-                Thread.sleep(25L)
+                Thread.sleep(20L)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw IOException("Cancelled reading progressive audio buffer")
@@ -315,7 +327,11 @@ class AudioExtractionEngine(
             )
         }
 
-        val dataSourceFactory = NoirMediaSourceFactory.createDataSourceFactory(context, stream.headers)
+        val safeHeaders = stream.headers.toMutableMap().apply {
+            putIfAbsent("Connection", "close")
+            putIfAbsent("Accept-Encoding", "identity")
+        }
+        val dataSourceFactory = NoirMediaSourceFactory.createDataSourceFactory(context, safeHeaders)
         val dataSource = dataSourceFactory.createDataSource()
 
         try {
@@ -631,9 +647,23 @@ class AudioExtractionEngine(
         }
 
         // Determine effective mode for AUTOMATIC
-        val effectiveMode = when (requestedMode) {
-            SmartAudioMergeMode.AUTOMATIC -> when {
-                inspection.isHlsOrDash || inspection.isPureAudioContainer -> SmartAudioMergeMode.DIRECT_STREAM
+        // Never route HLS/DASH playlists (.m3u8 / .mpd / #EXTM3U) into progressive extractor sniffing
+        // (MatroskaExtractor / Mp4Extractor). Media3's HlsMediaSource/DashMediaSource handles
+        // EXT-X-MEDIA renditions, signed URLs, relative segments, and discontinuities natively.
+        val isHlsOrDashUrl = inspection.isHlsOrDash ||
+            resolvedUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true) ||
+            resolvedUrl.substringBefore('?').endsWith(".mpd", ignoreCase = true)
+
+        val effectiveMode = when {
+            isHlsOrDashUrl -> {
+                android.util.Log.i(
+                    "NOIR_HLS_AUDIO",
+                    "Routing HLS/DASH source to Media3 adaptive DIRECT_STREAM (requested=$requestedMode lang=$targetLanguage)"
+                )
+                SmartAudioMergeMode.DIRECT_STREAM
+            }
+            requestedMode == SmartAudioMergeMode.AUTOMATIC -> when {
+                inspection.isPureAudioContainer -> SmartAudioMergeMode.DIRECT_STREAM
                 else -> SmartAudioMergeMode.PROGRESSIVE_EXTRACT
             }
             else -> requestedMode
@@ -775,7 +805,11 @@ class AudioExtractionEngine(
         onInitialBufferReady: suspend (ExternalAudioPrepState) -> Unit
     ): ExternalAudioPrepState {
         val url = audioStream.url!!
-        val dataSourceFactory = NoirMediaSourceFactory.createDataSourceFactory(context, audioStream.headers)
+        val safeHeaders = audioStream.headers.toMutableMap().apply {
+            putIfAbsent("Connection", "close")
+            putIfAbsent("Accept-Encoding", "identity")
+        }
+        val dataSourceFactory = NoirMediaSourceFactory.createDataSourceFactory(context, safeHeaders)
         val dataSource = dataSourceFactory.createDataSource()
 
         var muxer: MkaStreamMuxer? = null
@@ -915,6 +949,8 @@ class AudioExtractionEngine(
 
             val posHolder = PositionHolder()
             var didSeekInitialWindow = false
+            var reconnectRetries = 0
+            val maxReconnectRetries = 3
             val readScratchPosTimeout = if (effectiveMode == SmartAudioMergeMode.PROGRESSIVE_EXTRACT) 8_000L else Long.MAX_VALUE
 
             while (true) {
@@ -935,7 +971,33 @@ class AudioExtractionEngine(
                     NoirLogger.i(NoirLogger.TAG_AUDIO_EXTRACT, "Seeked external audio extractor to ${sp.timeUs / 1000L}ms pos=${sp.position}")
                 }
 
-                val res = extractor.read(input, posHolder)
+                val res = try {
+                    extractor.read(input, posHolder).also { reconnectRetries = 0 }
+                } catch (e: IOException) {
+                    val isRecoverableDrop = e is java.net.ProtocolException ||
+                        e is java.io.EOFException ||
+                        e.cause is java.net.ProtocolException ||
+                        e.cause is java.io.EOFException ||
+                        e.message?.contains("unexpected end of stream", ignoreCase = true) == true
+                    if (isRecoverableDrop && reconnectRetries < maxReconnectRetries) {
+                        reconnectRetries++
+                        val resumeBytePos = input.position.coerceAtLeast(0L)
+                        android.util.Log.w(
+                            "NOIR_AUDIO_EXTRACT",
+                            "HTTP stream dropped (${e.message}); reconnecting attempt $reconnectRetries/$maxReconnectRetries at byte=$resumeBytePos"
+                        )
+                        runCatching { dataSource.close() }
+                        kotlinx.coroutines.delay(250L * reconnectRetries)
+                        val lenRetry = dataSource.open(
+                            DataSpec.Builder().setUri(Uri.parse(url)).setPosition(resumeBytePos).build()
+                        )
+                        val effLen = totalBytes ?: if (lenRetry != C.LENGTH_UNSET.toLong()) resumeBytePos + lenRetry else C.LENGTH_UNSET.toLong()
+                        input = DefaultExtractorInput(dataSource, resumeBytePos, effLen)
+                        continue
+                    } else {
+                        throw e
+                    }
+                }
                 if (res == Extractor.RESULT_SEEK) {
                     val seekPos = posHolder.position.coerceAtLeast(0L)
                     dataSource.close()

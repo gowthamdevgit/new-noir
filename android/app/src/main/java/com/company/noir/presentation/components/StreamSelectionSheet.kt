@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,15 +56,20 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,11 +113,22 @@ fun StreamSelectionSheet(
     onManageProviders: () -> Unit = {}
 ) {
     if (!state.isOpen) return
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target -> target != SheetValue.Hidden }
+    )
     val accent = LocalNoirAccent.current
     val accentSoft = LocalNoirAccentSoft.current
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val streamListState = rememberLazyListState()
     var showStatuses by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.isCheckingAll, state.hasCompletedHealthSweep, state.sortMode, state.activeFilter, state.availableOnlyFilter) {
+        if (streamListState.firstVisibleItemIndex > 0 || streamListState.firstVisibleItemScrollOffset > 0) {
+            streamListState.scrollToItem(0)
+        }
+    }
 
     val validStreams = remember(state.streams) {
         state.streams.filter { it.isPlayableOrTorrent }
@@ -167,8 +184,9 @@ fun StreamSelectionSheet(
     val issueCount = remember(state.statuses) { state.statuses.count { it.isErrorOrBlocked || it.notices.isNotEmpty() } }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { /* Persistent drawer: only explicit Close [X] dismisses */ },
         sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         containerColor = NoirColors.SurfaceSecondary,
         contentColor = NoirColors.TextPrimary,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -282,7 +300,12 @@ fun StreamSelectionSheet(
                 Surface(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (state.isCheckingAll) onCancelChecks() else onCheckAll()
+                        if (state.isCheckingAll) {
+                            onCancelChecks()
+                        } else {
+                            scope.launch { streamListState.scrollToItem(0) }
+                            onCheckAll()
+                        }
                     },
                     enabled = validStreams.isNotEmpty() && !state.isLoading,
                     shape = RoundedCornerShape(10.dp),
@@ -781,6 +804,7 @@ fun StreamSelectionSheet(
                 }
                 else -> {
                     LazyColumn(
+                        state = streamListState,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {

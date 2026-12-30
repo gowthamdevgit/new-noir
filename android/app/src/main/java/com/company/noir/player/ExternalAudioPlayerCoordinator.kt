@@ -89,6 +89,12 @@ class ExternalAudioPlayerCoordinator(
     private val _syncSnapshot = MutableStateFlow(AudioSyncSnapshot())
     val syncSnapshot: StateFlow<AudioSyncSnapshot> = _syncSnapshot.asStateFlow()
 
+    private val _seekStatusMessage = MutableStateFlow<String?>(null)
+    val seekStatusMessage: StateFlow<String?> = _seekStatusMessage.asStateFlow()
+
+    @Volatile
+    private var seekRequestGeneration: Long = 0L
+
     @Volatile
     var isDualModeActive: Boolean = false
         private set
@@ -268,20 +274,34 @@ class ExternalAudioPlayerCoordinator(
                 }
                 Player.STATE_READY -> {
                     isSecondaryBuffering = false
+                    _seekStatusMessage.value = null
                     val videoPos = primaryPlayer.currentPosition.coerceAtLeast(0L)
                     val targetAudio = mapVideoToAudioStreamPos(videoPos)
+                    val audioDur = secondaryAudioPlayer.duration.takeIf { it > 0L }
                     val actualAudio = secondaryAudioPlayer.currentPosition.coerceAtLeast(0L)
-                    if (abs(actualAudio - targetAudio) > 150L) {
-                        secondaryAudioPlayer.seekTo(targetAudio)
+                    val clampedTarget = if (audioDur != null) {
+                        targetAudio.coerceAtMost((audioDur - 150L).coerceAtLeast(0L))
+                    } else targetAudio
+
+                    if (audioDur != null && targetAudio >= audioDur) {
+                        // Video is past end of shorter external audio track; do not restart from 0 or loop.
+                        secondaryAudioPlayer.pause()
+                    } else if (abs(actualAudio - clampedTarget) > 150L) {
+                        secondaryAudioPlayer.seekTo(clampedTarget)
                     }
                     secondaryAudioPlayer.playbackParameters = PlaybackParameters(basePlaybackSpeed)
-                    if (pausedByAudioBuffering && userWantsPlay) {
-                        pausedByAudioBuffering = false
-                        primaryPlayer.play()
-                        secondaryAudioPlayer.play()
+                    val shouldResume = (pausedByAudioBuffering || primaryPlayer.isPlaying) && userWantsPlay
+                    pausedByAudioBuffering = false
+                    if (shouldResume) {
+                        if (!primaryPlayer.isPlaying && primaryPlayer.playWhenReady) {
+                            primaryPlayer.play()
+                        }
+                        if (audioDur == null || targetAudio < audioDur) {
+                            secondaryAudioPlayer.play()
+                        }
                         NoirLogger.d(NoirLogger.TAG_MEDIA_CLOCK, "Resumed video & external audio synchronized at ${videoPos}ms")
-                    } else if (userWantsPlay && primaryPlayer.isPlaying) {
-                        secondaryAudioPlayer.play()
+                    } else {
+                        secondaryAudioPlayer.pause()
                     }
                 }
                 Player.STATE_ENDED -> {
@@ -309,11 +329,18 @@ class ExternalAudioPlayerCoordinator(
         override fun onPlayerError(error: PlaybackException) {
             if (!isDualModeActive) return
             val msg = error.localizedMessage ?: "External audio stream failed."
-            NoirLogger.e(NoirLogger.TAG_PLAYBACK_ERROR, "Secondary audio ExoPlayer error: $msg", error)
+            android.util.Log.e(
+                "NOIR_PLAYER_ERROR",
+                "Secondary audio error code=${error.errorCodeName} msg=$msg cause=${error.cause?.message} pos=${secondaryAudioPlayer.currentPosition} dur=${secondaryAudioPlayer.duration}",
+                error
+            )
             _audioTelemetry.value = _audioTelemetry.value.copy(audioError = msg)
+            _seekStatusMessage.value = null
             if (pausedByAudioBuffering && userWantsPlay) {
                 pausedByAudioBuffering = false
-                primaryPlayer.play()
+                if (!primaryPlayer.isPlaying && primaryPlayer.playWhenReady) {
+                    primaryPlayer.play()
+                }
             }
             onDualAudioErrorCallback?.invoke(msg)
         }
@@ -434,17 +461,21 @@ class ExternalAudioPlayerCoordinator(
 
         // Note: noir delay convention (+ms = audio later, -ms = audio earlier) maps to advance = -delayOffsetMs
         syncCoordinator.offsetMs = -delayOffsetMs - windowBaseOffsetMs
-        val targetPos = mapVideoToAudioStreamPos(initialVideoPositionMs)
+        val rawTargetPos = mapVideoToAudioStreamPos(initialVideoPositionMs)
+        // Avoid seeking inside an unindexed growing progressive MKA stream right at startup;
+        // once finalized or when offset is small, start smoothly at 0ms and let sync lock adjust.
+        val isProgressiveFactory = customDataSourceFactory != null
+        val startPos = if (isProgressiveFactory && rawTargetPos < 5_000L) 0L else rawTargetPos
 
         secondaryAudioPlayer.volume = 1.0f
         secondaryAudioPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
-        secondaryAudioPlayer.setMediaSource(audioSource, targetPos)
+        secondaryAudioPlayer.setMediaSource(audioSource, startPos)
         secondaryAudioPlayer.prepare()
         secondaryAudioPlayer.playWhenReady = shouldPlay
 
-        NoirLogger.i(
-            NoirLogger.TAG_MEDIA_CLOCK,
-            "Dual-clock external audio started vidPos=${initialVideoPositionMs}ms -> audioPos=${targetPos}ms (offset=${delayOffsetMs}ms, windowBase=${windowBaseOffsetMs}ms)"
+        android.util.Log.i(
+            "NOIR_AUDIO_MERGE",
+            "Dual-clock started vidPos=${initialVideoPositionMs}ms -> audioStart=${startPos}ms (rawTarget=${rawTargetPos}ms offset=${delayOffsetMs}ms windowBase=${windowBaseOffsetMs}ms progressive=$isProgressiveFactory play=$shouldPlay)"
         )
     }
 
@@ -482,10 +513,35 @@ class ExternalAudioPlayerCoordinator(
 
     fun onPrimarySeek(targetVideoPosMs: Long) {
         if (!isDualModeActive) return
+        val gen = ++seekRequestGeneration
         val targetAudio = mapVideoToAudioStreamPos(targetVideoPosMs)
-        syncCoordinator.beginSeek(targetVideoPosMs, userWantsPlay)
-        secondaryAudioPlayer.seekTo(targetAudio)
-        NoirLogger.d(NoirLogger.TAG_MEDIA_CLOCK, "Mirrored video seek ${targetVideoPosMs}ms -> external audio ${targetAudio}ms")
+        val audioDur = secondaryAudioPlayer.duration.takeIf { it > 0L }
+        val wasPlaying = userWantsPlay && primaryPlayer.playWhenReady
+
+        syncCoordinator.beginSeek(targetVideoPosMs, wasPlaying)
+        _seekStatusMessage.value = "Preparing audio at ${com.company.noir.core.TimeFormatters.formatDurationMs(targetVideoPosMs)}..."
+
+        if (audioDur != null && targetAudio >= audioDur) {
+            secondaryAudioPlayer.pause()
+            _seekStatusMessage.value = null
+            android.util.Log.i("NOIR_AUDIO_SEEK", "Seek target ${targetAudio}ms past external audio duration ${audioDur}ms (gen=$gen)")
+            return
+        }
+
+        val clampedAudio = if (audioDur != null) {
+            targetAudio.coerceAtMost((audioDur - 150L).coerceAtLeast(0L))
+        } else targetAudio
+
+        secondaryAudioPlayer.playbackParameters = PlaybackParameters(basePlaybackSpeed)
+        secondaryAudioPlayer.seekTo(clampedAudio)
+        if (!wasPlaying) {
+            secondaryAudioPlayer.pause()
+        }
+        android.util.Log.i("NOIR_AUDIO_SEEK", "Mirrored video seek ${targetVideoPosMs}ms -> external audio ${clampedAudio}ms (playing=$wasPlaying gen=$gen)")
+    }
+
+    fun clearSeekStatus() {
+        _seekStatusMessage.value = null
     }
 
     fun onPrimaryPlayPauseChanged(wantPlay: Boolean) {

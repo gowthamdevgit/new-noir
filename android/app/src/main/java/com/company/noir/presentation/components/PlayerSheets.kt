@@ -60,7 +60,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -130,11 +132,15 @@ fun VideoSourceBottomSheet(
 ) {
     val accent = LocalNoirAccent.current
     val accentSoft = LocalNoirAccentSoft.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden }
+    )
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { /* Persistent drawer: only explicit Close [X] dismisses */ },
         sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         containerColor = NoirColors.SurfaceSecondary,
         contentColor = Color.White,
         dragHandle = null
@@ -294,15 +300,19 @@ fun AudioSourceBottomSheet(
     onDismiss: () -> Unit
 ) {
     val accent = LocalNoirAccent.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden }
+    )
     val externalCandidates = ExternalAudioMatcher.inspectCandidateAudioStreams(
         streams = candidateStreams,
         currentVideoId = currentVideoId
     )
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { /* Persistent drawer: only explicit Close [X] dismisses */ },
         sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         containerColor = NoirColors.SurfaceSecondary,
         contentColor = Color.White,
         dragHandle = null
@@ -475,11 +485,15 @@ fun AudioSyncBottomSheet(
     onDismiss: () -> Unit
 ) {
     val accent = LocalNoirAccent.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden }
+    )
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { /* Persistent drawer: only explicit Close [X] dismisses */ },
         sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         containerColor = NoirColors.SurfaceSecondary,
         contentColor = Color.White,
         dragHandle = null
@@ -830,10 +844,14 @@ fun PlayerSettingsPanel(
             }
         }
     } else {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { it != SheetValue.Hidden }
+        )
         ModalBottomSheet(
-            onDismissRequest = onDismiss,
+            onDismissRequest = { /* Persistent drawer: only explicit Close [X] dismisses */ },
             sheetState = sheetState,
+            properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
             containerColor = NoirColors.SurfaceSecondary,
             contentColor = Color.White,
             shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
@@ -1257,7 +1275,10 @@ fun PlayerSettingsBottomSheet(
     onToggleGesture: (String, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden }
+    )
     val aspectModes = listOf(
         AspectRatioMode.FIT,
         AspectRatioMode.FILL,

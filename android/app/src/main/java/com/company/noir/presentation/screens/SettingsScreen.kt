@@ -69,7 +69,9 @@ fun SettingsScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
     onOpenLogin: () -> Unit = {},
-    onOpenCloudSync: () -> Unit = {}
+    onOpenCloudSync: () -> Unit = {},
+    onOpenSavedAudio: () -> Unit = {},
+    onOpenAccountSecurity: () -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsState()
     val audioCacheSummary by viewModel.audioCacheSummary.collectAsState()
@@ -149,14 +151,14 @@ fun SettingsScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
-                        onClick = if (authSnapshot == null) onOpenLogin else onOpenCloudSync,
+                        onClick = if (authSnapshot == null) onOpenLogin else onOpenAccountSecurity,
                         border = BorderStroke(0.75.dp, NoirColors.Border),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            text = if (authSnapshot == null) "Sign In / Register" else "Manage Sync",
+                            text = if (authSnapshot == null) "Sign In / Register" else "Account & Security",
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 12.5.sp,
                             maxLines = 1
@@ -460,6 +462,18 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = NoirColors.TextSecondary
                 )
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onOpenSavedAudio,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(0.75.dp, accent.copy(alpha = 0.55f))
+                ) {
+                    Text(
+                        text = "Manage Saved Audio",
+                        color = accent,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
 
                 Text("Temporary Cache Limit", style = MaterialTheme.typography.bodySmall, color = NoirColors.TextTertiary)
                 FlowRow(

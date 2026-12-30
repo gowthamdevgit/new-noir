@@ -55,8 +55,13 @@ import androidx.navigation.compose.rememberNavController
 import com.company.noir.core.TimeFormatters
 import com.company.noir.data.model.StreamSource
 import com.company.noir.presentation.components.FloatingBottomNavBar
+import com.company.noir.presentation.components.NoirNotificationData
+import com.company.noir.presentation.components.NoirNotificationType
+import com.company.noir.presentation.components.NoirTopNotificationHost
+import com.company.noir.presentation.components.NoirTopNotificationManager
 import com.company.noir.presentation.components.StreamSelectionSheet
 import com.company.noir.presentation.navigation.NoirRoutes
+import com.company.noir.presentation.screens.AccountSecurityScreen
 import com.company.noir.presentation.screens.AnimeScreen
 import com.company.noir.presentation.screens.CloudSyncScreen
 import com.company.noir.presentation.screens.DetailsScreen
@@ -72,6 +77,7 @@ import com.company.noir.presentation.screens.PlayerScreen
 import com.company.noir.presentation.screens.ProfileScreen
 import com.company.noir.presentation.screens.ProfileSelectionScreen
 import com.company.noir.presentation.screens.RegisterScreen
+import com.company.noir.presentation.screens.SavedAudioScreen
 import com.company.noir.presentation.screens.SettingsScreen
 import com.company.noir.presentation.theme.LocalNoirAccent
 import com.company.noir.presentation.theme.NoirColors
@@ -121,32 +127,72 @@ class MainActivity : ComponentActivity() {
 private fun NoirAppRoot(viewModel: MainViewModel) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
-    val currentRoute = backStack?.destination?.route ?: NoirRoutes.HOME
+    val authSnapshot by viewModel.authSnapshot.collectAsState()
+    val isAuthenticated = authSnapshot != null
+    val initialStartRoute = remember { if (viewModel.authSnapshot.value != null) NoirRoutes.HOME else NoirRoutes.LOGIN }
+    val currentRoute = backStack?.destination?.route ?: initialStartRoute
+    val authRoutes = remember { setOf(NoirRoutes.AUTH, NoirRoutes.LOGIN, NoirRoutes.REGISTER) }
     val streamSheetState by viewModel.streamSheet.collectAsState()
     val resumePrompt by viewModel.resumePrompt.collectAsState()
     val undoBanner by viewModel.undoBanner.collectAsState()
     val toastMessage by viewModel.toastMessage.collectAsState()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val topNotification by NoirTopNotificationManager.current.collectAsState()
     var pendingExternalAudio by remember { mutableStateOf<StreamSource?>(null) }
+
+    // Auth-first navigation guard: logged-out users cannot access Home or protected screens
+    LaunchedEffect(isAuthenticated, currentRoute) {
+        if (!isAuthenticated && currentRoute !in authRoutes) {
+            android.util.Log.i("NOIR_NAVIGATION", "Unauthenticated access to $currentRoute -> redirecting to LOGIN")
+            navController.navigate(NoirRoutes.LOGIN) {
+                popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
+        } else if (isAuthenticated && currentRoute in authRoutes) {
+            android.util.Log.i("NOIR_AUTH", "Authenticated session active -> clearing auth stack to HOME")
+            navController.navigate(NoirRoutes.HOME) {
+                popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
 
     LaunchedEffect(toastMessage) {
         val msg = toastMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
+        val type = when {
+            msg.contains("fail", true) || msg.contains("error", true) || msg.contains("unable", true) -> NoirNotificationType.ERROR
+            msg.contains("missing", true) || msg.contains("warning", true) -> NoirNotificationType.WARNING
+            msg.contains("success", true) || msg.contains("saved", true) || msg.contains("deleted", true) ||
+                msg.contains("added", true) || msg.contains("copied", true) || msg.contains("updated", true) ||
+                msg.contains("cleared", true) -> NoirNotificationType.SUCCESS
+            else -> NoirNotificationType.INFO
+        }
+        NoirTopNotificationManager.show(
+            NoirNotificationData(
+                type = type,
+                title = when (type) {
+                    NoirNotificationType.SUCCESS -> "Done"
+                    NoirNotificationType.ERROR -> "Notice"
+                    NoirNotificationType.WARNING -> "Heads Up"
+                    else -> "NOIR"
+                },
+                message = msg
+            )
+        )
         viewModel.clearMessage()
     }
 
     LaunchedEffect(undoBanner?.token) {
         val banner = undoBanner ?: return@LaunchedEffect
-        val result = snackbarHostState.showSnackbar(
-            message = banner.message,
-            actionLabel = banner.actionLabel,
-            duration = SnackbarDuration.Long
+        NoirTopNotificationManager.show(
+            NoirNotificationData(
+                type = NoirNotificationType.INFO,
+                title = "Continue Watching",
+                message = banner.message,
+                actionLabel = banner.actionLabel,
+                durationMs = 5000L,
+                onAction = { viewModel.undoClearContinueWatching() }
+            )
         )
-        if (result == SnackbarResult.ActionPerformed) {
-            viewModel.undoClearContinueWatching()
-        } else {
-            viewModel.dismissUndoBanner()
-        }
     }
 
     Box(
@@ -156,7 +202,7 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
     ) {
         NavHost(
             navController = navController,
-            startDestination = NoirRoutes.HOME,
+            startDestination = initialStartRoute,
             modifier = Modifier.fillMaxSize(),
             enterTransition = { fadeIn(animationSpec = tween(220)) },
             exitTransition = { fadeOut(animationSpec = tween(180)) },
@@ -256,7 +302,27 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
                     viewModel = viewModel,
                     onBack = { navController.popBackStack() },
                     onOpenLogin = { navController.navigate(NoirRoutes.LOGIN) { launchSingleTop = true } },
-                    onOpenCloudSync = { navController.navigate(NoirRoutes.CLOUD_SYNC) { launchSingleTop = true } }
+                    onOpenCloudSync = { navController.navigate(NoirRoutes.CLOUD_SYNC) { launchSingleTop = true } },
+                    onOpenSavedAudio = { navController.navigate(NoirRoutes.SAVED_AUDIO) { launchSingleTop = true } },
+                    onOpenAccountSecurity = { navController.navigate(NoirRoutes.ACCOUNT_SECURITY) { launchSingleTop = true } }
+                )
+            }
+            composable(NoirRoutes.ACCOUNT_SECURITY) {
+                AccountSecurityScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                    onSignedOut = {
+                        navController.navigate(NoirRoutes.LOGIN) {
+                            popUpTo(0) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                )
+            }
+            composable(NoirRoutes.SAVED_AUDIO) {
+                SavedAudioScreen(
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() }
                 )
             }
             composable(NoirRoutes.PROFILE) {
@@ -365,21 +431,14 @@ private fun NoirAppRoot(viewModel: MainViewModel) {
             )
         }
 
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = if (currentRoute in NoirRoutes.PRIMARY_TABS) 92.dp else 18.dp)
-        ) { data ->
-            Snackbar(
-                snackbarData = data,
-                containerColor = NoirColors.Elevated,
-                contentColor = Color.White,
-                shape = RoundedCornerShape(12.dp)
-            )
-        }
+        NoirTopNotificationHost(
+            notification = topNotification,
+            onDismiss = {
+                if (undoBanner != null) viewModel.dismissUndoBanner()
+                NoirTopNotificationManager.dismiss()
+            },
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
 
         StreamSelectionSheet(
             state = streamSheetState,

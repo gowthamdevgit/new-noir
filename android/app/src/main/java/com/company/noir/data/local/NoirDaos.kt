@@ -140,3 +140,47 @@ interface AudioSyncDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(entities: List<AudioSyncConfigEntity>)
 }
+
+@Dao
+interface SavedExternalAudioDao {
+    @Query("SELECT * FROM saved_external_audio WHERE userId = :userId ORDER BY updatedAt DESC")
+    fun observeForUser(userId: String): Flow<List<SavedExternalAudioEntity>>
+
+    @Query("SELECT * FROM saved_external_audio WHERE userId = :userId ORDER BY updatedAt DESC")
+    suspend fun getAllForUser(userId: String): List<SavedExternalAudioEntity>
+
+    @Query("SELECT * FROM saved_external_audio WHERE userId = :userId AND contentId = :contentId ORDER BY lastPlayedAt DESC, updatedAt DESC")
+    fun observeForContent(userId: String, contentId: String): Flow<List<SavedExternalAudioEntity>>
+
+    @Query("SELECT * FROM saved_external_audio WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): SavedExternalAudioEntity?
+
+    @Query("SELECT * FROM saved_external_audio WHERE userId = :userId AND contentId = :contentId AND sourceIdentifier = :sourceIdentifier AND audioTrackId = :audioTrackId LIMIT 1")
+    suspend fun findByStableKey(
+        userId: String,
+        contentId: String,
+        sourceIdentifier: String,
+        audioTrackId: String
+    ): SavedExternalAudioEntity?
+
+    @Query("SELECT relativeFilePath FROM saved_external_audio")
+    suspend fun getAllRelativePaths(): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: SavedExternalAudioEntity)
+
+    @Query("UPDATE saved_external_audio SET audioOffsetMs = :offsetMs, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateSyncOffset(id: String, offsetMs: Long, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE saved_external_audio SET lastPlayedAt = :lastPlayedAt, updatedAt = :lastPlayedAt WHERE id = :id")
+    suspend fun updateLastPlayed(id: String, lastPlayedAt: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM saved_external_audio WHERE id = :id AND userId = :userId")
+    suspend fun deleteById(id: String, userId: String)
+
+    @Query("DELETE FROM saved_external_audio WHERE id IN (:ids) AND userId = :userId")
+    suspend fun deleteByIds(ids: List<String>, userId: String)
+
+    @Query("DELETE FROM saved_external_audio WHERE userId = :userId")
+    suspend fun deleteAllForUser(userId: String)
+}

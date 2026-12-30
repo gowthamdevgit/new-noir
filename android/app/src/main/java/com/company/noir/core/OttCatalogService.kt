@@ -56,62 +56,114 @@ data class OttCategorySection(
 
 object OttCatalogHelper {
 
-    private val withAdsRegex = Regex("""\s*(?:standard\s+)?with\s+ads\b""", RegexOption.IGNORE_CASE)
+    private val withAdsRegex = Regex(
+        """\s*(?:free|standard|basic|ad[-\s]?supported|ad[-\s]?free)?\s*(?:with\s+ads|ads)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val whitespaceRegex = Regex("""\s+""")
+    private val punctRegex = Regex("""[^\p{L}\p{N}+\s]""")
 
     fun isAdSupportedVariantName(name: String): Boolean {
-        return name.contains("with ads", ignoreCase = true)
+        val lower = name.lowercase(Locale.US)
+        return lower.contains("with ads") || lower.contains("ad-supported") || lower.contains("ad supported")
     }
 
-    private fun isCoreAmazonPrimeBrand(name: String): Boolean {
-        val lower = name.trim().lowercase(Locale.US)
-        if (lower.contains("mx player") || lower.contains("minitv") || lower.contains("channel")) {
-            return false
-        }
-        return lower == "amazon video" ||
-            lower == "prime video" ||
-            lower.startsWith("amazon prime") ||
-            lower.startsWith("prime video with ads")
+    private fun isIndependentChannelVariant(lowerName: String): Boolean {
+        return lowerName.contains("amazon channel") ||
+            lowerName.contains("apple tv channel") ||
+            lowerName.contains("roku channel") ||
+            lowerName.contains("youtube channel") ||
+            lowerName.contains("add-on") ||
+            lowerName.contains("addon")
+    }
+
+    private fun normalizeBaseName(raw: String): String {
+        return whitespaceRegex.replace(
+            punctRegex.replace(withAdsRegex.replace(raw, ""), " "),
+            " "
+        ).trim().lowercase(Locale.US)
     }
 
     private fun canonicalProviderKey(provider: OttProviderInfo): String {
-        val name = provider.providerName.trim()
-        if (isCoreAmazonPrimeBrand(name)) {
-            return "brand:amazon_prime_video"
+        val lower = provider.providerName.trim().lowercase(Locale.US)
+        if (isIndependentChannelVariant(lower)) {
+            return "channel:${normalizeBaseName(lower)}:${provider.providerId}"
         }
-        val base = withAdsRegex.replace(name, "").trim().lowercase(Locale.US)
-        return "base:${base.ifBlank { provider.providerId.toString() }}"
+        val norm = normalizeBaseName(lower)
+        return when {
+            norm == "netflix" || norm.startsWith("netflix ") ->
+                "brand:netflix"
+            (norm == "amazon video" || norm == "prime video" || norm == "amazon prime video" ||
+                norm == "amazon prime" || norm.contains("amazon prime") || norm.contains("prime video")) &&
+                !norm.contains("mx player") && !norm.contains("minitv") && !norm.contains("channel") ->
+                "brand:amazon_prime_video"
+            norm == "apple tv" || norm == "apple tv+" || norm == "apple tv plus" ->
+                "brand:apple_tv_plus"
+            norm == "jiohotstar" || norm == "jio hotstar" || norm == "hotstar" || norm == "disney+ hotstar" || norm == "disney hotstar" ->
+                "brand:jiohotstar"
+            norm == "sonyliv" || norm == "sony liv" ->
+                "brand:sonyliv"
+            norm == "zee5" || norm == "zee 5" ->
+                "brand:zee5"
+            norm == "sunnxt" || norm == "sun nxt" ->
+                "brand:sun_nxt"
+            norm == "aha" || norm == "aha video" || norm == "aha tamil" || norm == "aha telugu" ->
+                "brand:aha"
+            norm == "crunchyroll" || norm == "crunchyroll premium" ->
+                "brand:crunchyroll"
+            norm == "mx player" || norm == "amazon mx player" ->
+                "brand:mx_player"
+            else -> "base:${norm.ifBlank { provider.providerId.toString() }}"
+        }
+    }
+
+    private fun canonicalDisplayName(groupKey: String, best: OttProviderInfo): String {
+        return when (groupKey) {
+            "brand:netflix" -> "Netflix"
+            "brand:amazon_prime_video" -> "Amazon Prime Video"
+            "brand:apple_tv_plus" -> "Apple TV+"
+            "brand:jiohotstar" -> "JioHotstar"
+            "brand:sonyliv" -> "Sony LIV"
+            "brand:zee5" -> "ZEE5"
+            "brand:sun_nxt" -> "Sun NXT"
+            "brand:aha" -> "Aha"
+            "brand:crunchyroll" -> "Crunchyroll"
+            "brand:mx_player" -> "MX Player"
+            else -> if (isAdSupportedVariantName(best.providerName)) {
+                withAdsRegex.replace(best.providerName, "").trim().ifBlank { best.providerName }
+            } else {
+                best.providerName.trim()
+            }
+        }
     }
 
     fun dedupeAndCleanProviders(providers: List<OttProviderInfo>): List<OttProviderInfo> {
         if (providers.isEmpty()) return emptyList()
         val grouped = LinkedHashMap<String, MutableList<OttProviderInfo>>()
         providers.forEach { provider ->
+            if (provider.providerName.isBlank()) return@forEach
             grouped.getOrPut(canonicalProviderKey(provider)) { mutableListOf() }.add(provider)
         }
 
         return grouped.entries.map { (groupKey, group) ->
             val best = group.sortedWith(
                 compareBy<OttProviderInfo> { isAdSupportedVariantName(it.providerName) }
-                    .thenBy { !it.providerName.equals("Amazon Prime Video", ignoreCase = true) }
+                    .thenBy { it.logoUrl.isNullOrBlank() }
+                    .thenBy { !it.providerName.equals(canonicalDisplayName(groupKey, it), ignoreCase = true) }
                     .thenBy { it.providerName.equals("Amazon Video", ignoreCase = true) }
                     .thenBy { it.displayPriority }
                     .thenBy { it.providerId }
             ).first()
 
-            val normalizedName = when {
-                groupKey == "brand:amazon_prime_video" -> "Amazon Prime Video"
-                isAdSupportedVariantName(best.providerName) ->
-                    withAdsRegex.replace(best.providerName, "").trim().ifBlank { best.providerName }
-                else -> best.providerName
-            }
-
+            val allIds = group.flatMap { it.allProviderIds }.distinct()
             best.copy(
-                providerName = normalizedName,
+                providerName = canonicalDisplayName(groupKey, best),
                 logoUrl = best.logoUrl ?: group.firstNotNullOfOrNull { it.logoUrl },
                 displayPriority = group.minOf { it.displayPriority },
                 supportsMovies = group.any { it.supportsMovies },
                 supportsTv = group.any { it.supportsTv },
-                supportedMonetizations = group.flatMap { it.supportedMonetizations }.distinct()
+                supportedMonetizations = group.flatMap { it.supportedMonetizations }.distinct(),
+                groupedProviderIds = allIds
             )
         }.sortedWith(
             compareBy<OttProviderInfo> { it.displayPriority }
@@ -218,6 +270,7 @@ class OttCatalogService(
                     rawKey = tmdbKey,
                     isTv = false,
                     providerId = provider.providerId,
+                    providerIds = provider.allProviderIds,
                     attachProvider = provider,
                     watchRegion = watchRegion,
                     monetizations = mon,
@@ -249,6 +302,7 @@ class OttCatalogService(
                     rawKey = tmdbKey,
                     isTv = true,
                     providerId = provider.providerId,
+                    providerIds = provider.allProviderIds,
                     attachProvider = provider,
                     watchRegion = watchRegion,
                     monetizations = mon,
@@ -707,6 +761,7 @@ class OttCatalogService(
                     rawKey = tmdbKey,
                     isTv = false,
                     providerId = spec.providerId,
+                    providerIds = provider?.allProviderIds.orEmpty(),
                     attachProvider = provider,
                     watchRegion = watchRegion,
                     monetizations = spec.monetizations,
@@ -729,6 +784,7 @@ class OttCatalogService(
                     rawKey = tmdbKey,
                     isTv = true,
                     providerId = spec.providerId,
+                    providerIds = provider?.allProviderIds.orEmpty(),
                     attachProvider = provider,
                     watchRegion = watchRegion,
                     monetizations = spec.monetizations,

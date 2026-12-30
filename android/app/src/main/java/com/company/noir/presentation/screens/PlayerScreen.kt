@@ -195,6 +195,7 @@ import com.company.noir.presentation.theme.LocalNoirAccent
 import com.company.noir.presentation.theme.NoirColors
 import com.company.noir.presentation.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 
@@ -442,6 +443,12 @@ fun PlayerScreen(
         } else {
             currentSession.initialPositionMs.coerceAtLeast(0L)
         }
+        val wasPlayingBeforeMerge = if (currentSession.sourceVersion > 0) exoPlayer.playWhenReady else true
+
+        android.util.Log.i(
+            "NOIR_AUDIO_MERGE",
+            "Session=$sessionId v=${currentSession.sourceVersion} resumePos=${resumePos}ms wasPlaying=$wasPlayingBeforeMerge extAudio=$hasExternalAudio windowBase=${currentSession.preparedWindowBaseOffsetMs}ms progressive=${currentSession.isProgressiveAudioStream} offset=${audioOffsetMs}ms"
+        )
 
         val targetExtLang = currentSession.externalAudioLanguage
             ?: settings.preferredAudioLanguage.ifBlank { "Tamil" }
@@ -521,7 +528,7 @@ fun PlayerScreen(
                 delayOffsetMs = audioOffsetMs,
                 windowStartBaseMs = currentSession.preparedWindowBaseOffsetMs,
                 playbackSpeed = playbackSpeed,
-                shouldPlay = true,
+                shouldPlay = wasPlayingBeforeMerge,
                 onError = { err ->
                     compatibilityWarning = err
                     viewModel.markExternalAudioVerified(false)
@@ -539,7 +546,7 @@ fun PlayerScreen(
         exoPlayer.setMediaSource(mediaSource, resumePos)
         exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
         exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
+        exoPlayer.playWhenReady = wasPlayingBeforeMerge
         positionMs = resumePos
     }
 
@@ -713,8 +720,43 @@ fun PlayerScreen(
                 }
             }
 
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                if (viewModel.playerSession.value?.playbackSessionId != sessionId) return
+                val canSeek = exoPlayer.isCurrentMediaItemSeekable
+                val hasSeekCmd = exoPlayer.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                android.util.Log.d(
+                    "NOIR_AUDIO_TIMELINE",
+                    "TimelineChanged reason=$reason periods=${timeline.periodCount} dur=${exoPlayer.duration} seekable=$canSeek hasSeekCmd=$hasSeekCmd extAudio=$hasExternalAudio dual=${audioCoordinator.isDualModeActive}"
+                )
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (viewModel.playerSession.value?.playbackSessionId != sessionId) return
+                android.util.Log.d(
+                    "NOIR_AUDIO_TIMESTAMP",
+                    "Discontinuity reason=$reason ${oldPosition.positionMs}ms -> ${newPosition.positionMs}ms extAudio=$hasExternalAudio"
+                )
+            }
+
+            override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
+                if (viewModel.playerSession.value?.playbackSessionId != sessionId) return
+                android.util.Log.d(
+                    "NOIR_AUDIO_TIMELINE",
+                    "CommandsChanged canSeek=${availableCommands.contains(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)}"
+                )
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 if (viewModel.playerSession.value?.playbackSessionId != sessionId) return
+                android.util.Log.e(
+                    "NOIR_PLAYER_ERROR",
+                    "Primary error code=${error.errorCodeName} pos=${exoPlayer.currentPosition} dur=${exoPlayer.duration} seekable=${exoPlayer.isCurrentMediaItemSeekable} extAudio=$hasExternalAudio dual=${audioCoordinator.isDualModeActive} cause=${error.cause?.message}",
+                    error
+                )
                 // If MergingMediaSource failed (e.g., IllegalMergeException period mismatch on Source 2),
                 // automatically promote to CoordinatedDualClock so primary video keeps playing with audio!
                 if (hasExternalAudio && !audioCoordinator.isDualModeActive && !currentSession.primaryStream.url.isNullOrBlank()) {
@@ -724,6 +766,7 @@ fun PlayerScreen(
                         currentSession.effectiveAudioUrl
                     )
                     val resumePos = exoPlayer.currentPosition.coerceAtLeast(positionMs)
+                    val keepPlaying = exoPlayer.playWhenReady
                     val videoOnly = NoirMediaSourceFactory.buildPrimaryMediaSource(
                         context = context,
                         videoUrl = currentSession.primaryStream.url!!,
@@ -741,12 +784,12 @@ fun PlayerScreen(
                         delayOffsetMs = audioOffsetMs,
                         windowStartBaseMs = currentSession.preparedWindowBaseOffsetMs,
                         playbackSpeed = playbackSpeed,
-                        shouldPlay = true,
+                        shouldPlay = keepPlaying,
                         onError = { err -> compatibilityWarning = err }
                     )
                     exoPlayer.setMediaSource(videoOnly, resumePos)
                     exoPlayer.prepare()
-                    exoPlayer.playWhenReady = true
+                    exoPlayer.playWhenReady = keepPlaying
                     return
                 }
                 val (errTitle, friendlyMsg) = classifyPlaybackException(error, isLive)
@@ -1004,28 +1047,44 @@ fun PlayerScreen(
         sleepTimerMinutes = null
     }
 
-    fun seekToSafe(targetMs: Long) {
-        if (isLive) return
-        val maxDur = durationMs.takeIf { it > 0L } ?: targetMs.coerceAtLeast(0L)
-        val clamped = targetMs.coerceIn(0L, maxDur)
-        exoPlayer.seekTo(clamped)
-        audioCoordinator.onPrimarySeek(clamped)
-        // If progressive window extraction is active and seek goes before window start or >30s past cached tail,
-        // re-anchor progressive extraction from clamped position cleanly.
+    var pendingProgressiveSeekMs by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(pendingProgressiveSeekMs) {
+        val targetMs = pendingProgressiveSeekMs ?: return@LaunchedEffect
+        delay(280L)
         if (hasExternalAudio && currentSession.isProgressiveAudioStream && currentSession.externalAudioStream != null) {
             val winStart = currentSession.preparedWindowBaseOffsetMs
             val cachedEnd = winStart + audioPrepState.cachedDurationMs
-            if (clamped < winStart || (cachedEnd > winStart && clamped > cachedEnd + 25_000L)) {
+            if (targetMs < winStart || (cachedEnd > winStart && targetMs > cachedEnd + 25_000L)) {
+                android.util.Log.i("NOIR_AUDIO_SEEK", "Debounced progressive re-anchor to ${targetMs}ms (window=$winStart..$cachedEnd)")
                 viewModel.prepareOrMergeExternalAudio(
                     audioStream = currentSession.externalAudioStream,
                     mode = SmartAudioMergeMode.PROGRESSIVE_EXTRACT,
                     targetLanguage = currentSession.externalAudioLanguage ?: settings.preferredAudioLanguage.ifBlank { "Tamil" },
                     preferredTrackId = currentSession.externalAudioTrackId,
-                    currentPositionMs = clamped,
+                    currentPositionMs = targetMs,
                     primaryDurationMs = durationMs,
                     autoSyncEnabled = false,
                     mergeImmediatelyOnReady = true
                 )
+            }
+        }
+        pendingProgressiveSeekMs = null
+    }
+
+    fun seekToSafe(targetMs: Long) {
+        if (isLive) return
+        val maxDur = durationMs.takeIf { it > 0L } ?: targetMs.coerceAtLeast(0L)
+        val clamped = targetMs.coerceIn(0L, maxDur)
+        val keepPlaying = exoPlayer.playWhenReady
+        exoPlayer.seekTo(clamped)
+        audioCoordinator.onPrimarySeek(clamped)
+        exoPlayer.playWhenReady = keepPlaying
+        if (hasExternalAudio && currentSession.isProgressiveAudioStream && currentSession.externalAudioStream != null) {
+            val winStart = currentSession.preparedWindowBaseOffsetMs
+            val cachedEnd = winStart + audioPrepState.cachedDurationMs
+            if (clamped < winStart || (cachedEnd > winStart && clamped > cachedEnd + 25_000L)) {
+                pendingProgressiveSeekMs = clamped
             }
         }
         positionMs = clamped
@@ -1605,6 +1664,23 @@ fun PlayerScreen(
                             Text("Retry", color = Color.White, maxLines = 1, softWrap = false)
                         }
                     }
+                    if (!isLive && hasExternalAudio) {
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                val keepPos = exoPlayer.currentPosition.takeIf { it > 0L } ?: positionMs
+                                playbackError = null
+                                playbackErrorTitle = null
+                                isBuffering = true
+                                viewModel.resetToOriginalAudio(keepPos)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF27272A)),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Text("Continue With Original Audio", color = Color.White, maxLines = 1, softWrap = false)
+                        }
+                    }
                     if (!isLive && !currentSession.resolvedMagnetUri.isNullOrBlank()) {
                         Spacer(Modifier.height(8.dp))
                         TextButton(
@@ -2079,18 +2155,19 @@ fun PlayerScreen(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .displayCutoutPadding()
-                        .padding(top = 60.dp, end = 14.dp)
+                        .padding(top = 60.dp, end = 14.dp, bottom = 108.dp)
                 ) {
+                    val safeMenuMaxHeight = (configuration.screenHeightDp.dp - 176.dp).coerceIn(140.dp, 320.dp)
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = Color(0xEC101014),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                         shadowElevation = 18.dp,
-                        modifier = Modifier.widthIn(min = 228.dp, max = 272.dp)
+                        modifier = Modifier.widthIn(min = 228.dp, max = 276.dp)
                     ) {
                         Column(
                             modifier = Modifier
-                                .heightIn(max = 360.dp)
+                                .heightIn(max = safeMenuMaxHeight)
                                 .verticalScroll(rememberScrollState())
                                 .padding(vertical = 6.dp)
                         ) {
@@ -2544,9 +2621,48 @@ fun PlayerScreen(
     }
 
     if (showSmartMergeSheet && !isLive) {
+        val authUid = viewModel.authSnapshot.collectAsState().value?.uid
+            ?: viewModel.activeProfileId.collectAsState().value
+        val savedForMovie by remember(authUid, currentSession.media.id) {
+            viewModel.repository.externalAudioStorage.observeSavedAudioForContent(
+                userId = authUid,
+                contentId = currentSession.media.id
+            )
+        }.collectAsState(initial = emptyList())
+        val sheetScope = androidx.compose.runtime.rememberCoroutineScope()
+
         SmartAudioMergeSheet(
             currentVideoStream = currentSession.primaryStream,
             currentVideoQualityLabel = activeResolutionBadge ?: currentSession.primaryStream.resolution.orEmpty(),
+            currentMovieTitle = currentSession.media.title,
+            currentMoviePosterUrl = currentSession.media.posterUrl,
+            currentMovieDurationMs = durationMs,
+            savedAudioTracks = savedForMovie,
+            onUseSavedAudio = { saved ->
+                val resolved = runCatching {
+                    viewModel.repository.externalAudioStorage.resolvePrivateFile(saved.relativeFilePath)
+                }.getOrNull()
+                if (resolved != null && resolved.exists()) {
+                    viewModel.importLocalAudioFile(
+                        uriString = Uri.fromFile(resolved).toString(),
+                        displayName = "${saved.language} (Saved Offline)",
+                        currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    )
+                    applyAudioOffset(saved.audioOffsetMs, persist = false)
+                    sheetScope.launch {
+                        viewModel.repository.externalAudioStorage.touchLastPlayed(saved.id)
+                    }
+                    showSmartMergeSheet = false
+                } else {
+                    viewModel.showMessage("Saved audio file is missing. Please prepare it again.")
+                }
+            },
+            onDeleteSavedAudio = { saved ->
+                sheetScope.launch {
+                    viewModel.repository.externalAudioStorage.deleteTrack(saved)
+                    viewModel.showMessage("Deleted saved ${saved.language} audio")
+                }
+            },
             candidateStreams = currentSession.availableStreams,
             activeExternalStream = currentSession.externalAudioStream,
             hasExternalAudio = hasExternalAudio,

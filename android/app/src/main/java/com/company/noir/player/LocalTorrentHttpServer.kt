@@ -169,6 +169,13 @@ class LocalTorrentHttpServer(
             val buf = ByteArray(64 * 1024)
             var cursor = startByte
             var remaining = contentLength
+            var stallRetries = 0
+            val maxStallRetries = 6
+
+            android.util.Log.i(
+                "NOIR_HTTP_RANGE",
+                "Serving $method ${if (isPartial) "206" else "200"} bytes=$startByte-$endByte/$totalSize (len=$contentLength)"
+            )
 
             while (remaining > 0L) {
                 val chunkReq = minOf(buf.size.toLong(), remaining).toInt()
@@ -180,13 +187,43 @@ class LocalTorrentHttpServer(
                         offset = 0,
                         length = chunkReq
                     )
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    stallRetries++
+                    android.util.Log.w(
+                        "NOIR_TORRENT_PIECE",
+                        "readBlocking failed at byte=$cursor remaining=$remaining retry=$stallRetries/$maxStallRetries: ${e.javaClass.simpleName}: ${e.message}"
+                    )
+                    if (stallRetries <= maxStallRetries && running.get()) {
+                        runCatching { Thread.sleep(500L) }
+                        continue
+                    }
+                    android.util.Log.e(
+                        "NOIR_TORRENT_HTTP",
+                        "Closing socket early after $stallRetries retries at byte=$cursor/$totalSize (delivered=${cursor - startByte}/$contentLength)"
+                    )
                     break
                 }
-                if (read <= 0) break
+                if (read <= 0) {
+                    stallRetries++
+                    android.util.Log.w(
+                        "NOIR_TORRENT_PIECE",
+                        "readBlocking returned $read at byte=$cursor retry=$stallRetries/$maxStallRetries"
+                    )
+                    if (stallRetries <= maxStallRetries && running.get()) {
+                        runCatching { Thread.sleep(500L) }
+                        continue
+                    }
+                    android.util.Log.e(
+                        "NOIR_TORRENT_HTTP",
+                        "Premature EOF at byte=$cursor/$totalSize (delivered=${cursor - startByte}/$contentLength)"
+                    )
+                    break
+                }
+                stallRetries = 0
                 try {
                     out.write(buf, 0, read)
                 } catch (_: Exception) {
+                    android.util.Log.d("NOIR_TORRENT_HTTP", "Client closed socket at byte=$cursor")
                     break // Client seek/abort closed socket
                 }
                 cursor += read

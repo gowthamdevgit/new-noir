@@ -46,6 +46,7 @@ import com.company.noir.data.remote.firebase.RemoteConfigManager
 import com.company.noir.data.remote.firebase.SyncHelpers
 import com.company.noir.player.AudioCacheManager
 import com.company.noir.player.AudioExtractionEngine
+import com.company.noir.player.ExternalAudioStorageManager
 import com.company.noir.player.TorrentEngine
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -89,6 +90,7 @@ class NoirRepository(
     val ottService = OttCatalogService(tmdb = tmdb, api = api)
     val torrentEngine = TorrentEngine(context, httpClient.okHttp)
     val audioCacheManager = AudioCacheManager(context)
+    val externalAudioStorage = ExternalAudioStorageManager(context, db.savedExternalAudioDao())
     val audioExtractionEngine = AudioExtractionEngine(
         context = context,
         cacheManager = audioCacheManager,

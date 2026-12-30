@@ -110,6 +110,7 @@ fun NoirAuthScaffold(
     onTestConnection: () -> Unit,
     onToggleEmulator: (Boolean) -> Unit,
     emulatorEnabled: Boolean,
+    allowGuestAccess: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val accent = LocalNoirAccent.current
@@ -219,12 +220,14 @@ fun NoirAuthScaffold(
                     onToggleEmulator = onToggleEmulator
                 )
 
-                TextButton(onClick = onContinueAsGuest) {
-                    Text(
-                        text = "Continue as Guest",
-                        color = NoirColors.TextSecondary,
-                        fontWeight = FontWeight.Medium
-                    )
+                if (allowGuestAccess) {
+                    TextButton(onClick = onContinueAsGuest) {
+                        Text(
+                            text = "Continue as Guest",
+                            color = NoirColors.TextSecondary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
             }
         }

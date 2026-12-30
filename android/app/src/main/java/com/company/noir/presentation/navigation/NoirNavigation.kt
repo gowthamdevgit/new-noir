@@ -11,6 +11,8 @@ object NoirRoutes {
     const val EXTENSIONS = "extensions"
     const val INTEGRATIONS = "integrations"
     const val SETTINGS = "settings"
+    const val SAVED_AUDIO = "saved_audio"
+    const val ACCOUNT_SECURITY = "account_security"
     const val PROFILE = "profile"
     const val AUTH = "auth"
     const val LOGIN = "login"

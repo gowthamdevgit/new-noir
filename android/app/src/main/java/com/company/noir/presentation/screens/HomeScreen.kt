@@ -86,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.company.noir.core.OttCatalogHelper
 import com.company.noir.core.OttDiscoverSpec
 import com.company.noir.core.TimeFormatters
 import com.company.noir.data.model.MediaItem
@@ -229,12 +230,15 @@ fun HomeScreen(
                         }
 
                         feed.ottProviders.isNotEmpty() -> {
+                            val uniqueProviders = remember(feed.ottProviders) {
+                                OttCatalogHelper.dedupeAndCleanProviders(feed.ottProviders)
+                            }
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 items(
-                                    items = feed.ottProviders.take(24),
+                                    items = uniqueProviders.take(24),
                                     key = { "ott_${it.providerId}" }
                                 ) { provider ->
                                     OttPlatformLogoCard(
@@ -961,7 +965,9 @@ fun HomeScreen(
 
     if (showAllPlatformsSheet) {
         AllOttPlatformsSheet(
-            providers = feed.ottProviders,
+            providers = remember(feed.ottProviders) {
+                OttCatalogHelper.dedupeAndCleanProviders(feed.ottProviders)
+            },
             favoriteIds = settings.favoriteOttProviderIds.toSet(),
             watchRegion = watchRegion,
             accent = accent,

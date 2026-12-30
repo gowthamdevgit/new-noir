@@ -278,6 +278,7 @@ class TmdbClient(
         rawKey: String,
         isTv: Boolean,
         providerId: Int? = null,
+        providerIds: List<Int> = emptyList(),
         attachProvider: OttProviderInfo? = null,
         watchRegion: String = "IN",
         monetizations: Set<OttMonetizationType> = setOf(OttMonetizationType.FLATRATE),
@@ -296,13 +297,15 @@ class TmdbClient(
         val endpoint = if (isTv) "/3/discover/tv" else "/3/discover/movie"
         val dateField = if (isTv) "first_air_date" else "primary_release_date"
 
+        val effectiveProviderIds = (providerIds + listOfNotNull(providerId)).distinct()
         val params = buildList {
             add("watch_region=${encode(watchRegion)}")
             add("sort_by=${encode(sortBy)}")
             add("include_adult=false")
             add("page=${page.coerceAtLeast(1)}")
-            if (providerId != null) {
-                add("with_watch_providers=$providerId")
+            if (effectiveProviderIds.isNotEmpty()) {
+                val idQuery = effectiveProviderIds.joinToString("|")
+                add("with_watch_providers=${encode(idQuery)}")
                 val monStr = monetizations.joinToString("|") { it.tmdbValue }
                 if (monStr.isNotBlank()) add("with_watch_monetization_types=${encode(monStr)}")
             } else if (monetizations.isNotEmpty() && digitalReleaseOnly) {

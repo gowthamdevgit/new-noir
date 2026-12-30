@@ -44,8 +44,12 @@ data class OttProviderInfo(
     val supportsMovies: Boolean = false,
     val supportsTv: Boolean = false,
     val accentHex: String? = null,
-    val supportedMonetizations: List<OttMonetizationType> = emptyList()
-)
+    val supportedMonetizations: List<OttMonetizationType> = emptyList(),
+    val groupedProviderIds: List<Int> = emptyList()
+) {
+    val allProviderIds: List<Int>
+        get() = (listOf(providerId) + groupedProviderIds).distinct()
+}
 
 @Serializable
 data class TmdbGenreInfo(

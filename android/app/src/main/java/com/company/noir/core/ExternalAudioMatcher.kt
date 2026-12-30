@@ -191,18 +191,23 @@ object ExternalAudioMatcher {
     fun canUseAsExternalAudioStream(stream: StreamSource, currentVideoId: String?): Boolean {
         if (!stream.isPlayableOrTorrent) return false
         if (stream.isLive) return false
-        if (stream.url.isNullOrBlank()) return false
-        if (stream.url.startsWith("magnet:", ignoreCase = true)) return false
         if (stream.id == currentVideoId) return false
-        return true
+        val hasDirectUrl = !stream.url.isNullOrBlank()
+        val hasTorrentInfo = stream.isTorrent || !stream.infoHash.isNullOrBlank() ||
+            stream.url?.startsWith("magnet:", ignoreCase = true) == true
+        return hasDirectUrl || hasTorrentInfo
     }
 
     fun inspectCandidateAudioStreams(
         streams: List<StreamSource>,
         currentVideoId: String?
     ): List<Pair<StreamSource, DetectedAudioTrackInfo>> {
-        return streams
-            .filter { canUseAsExternalAudioStream(it, currentVideoId) }
+        val candidates = streams.filter { canUseAsExternalAudioStream(it, currentVideoId) }
+        android.util.Log.i(
+            "NOIR_SOURCE_DISCOVERY",
+            "Discovered ${candidates.size}/${streams.size} alternative external audio candidates (currentVideo=$currentVideoId)"
+        )
+        return candidates
             .map { stream ->
                 val isTa = stream.hasTamilAudio ||
                     isTamilMetadata(stream.title, stream.description, stream.fileName, stream.languages.joinToString(" "))
@@ -215,7 +220,7 @@ object ExternalAudioMatcher {
                 }
                 val res = stream.resolution?.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty()
                 val label = listOfNotNull(
-                    "${stream.providerName}",
+                    stream.providerName,
                     "$res$primaryLang",
                     codec,
                     channels
@@ -235,6 +240,7 @@ object ExternalAudioMatcher {
             .sortedWith(
                 compareByDescending<Pair<StreamSource, DetectedAudioTrackInfo>> { it.second.isTamil }
                     .thenByDescending { it.first.isCached }
+                    .thenByDescending { it.first.isDirectPlayable }
                     .thenByDescending { it.first.smartScore }
             )
     }

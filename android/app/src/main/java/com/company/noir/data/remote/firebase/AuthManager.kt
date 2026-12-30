@@ -8,7 +8,10 @@ import com.company.noir.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
@@ -32,8 +35,15 @@ data class AuthUserSnapshot(
     val displayName: String?,
     val photoUrl: String?,
     val authProvider: String,
-    val isEmailVerified: Boolean
-)
+    val isEmailVerified: Boolean,
+    val linkedProviders: List<String> = emptyList()
+) {
+    val hasGoogleLinked: Boolean
+        get() = GoogleAuthProvider.PROVIDER_ID in linkedProviders || authProvider == GoogleAuthProvider.PROVIDER_ID
+
+    val hasPasswordLinked: Boolean
+        get() = EmailAuthProvider.PROVIDER_ID in linkedProviders
+}
 
 class AuthManager(private val context: Context) {
 
@@ -80,6 +90,10 @@ class AuthManager(private val context: Context) {
     }
 
     fun FirebaseUser.toSnapshot(): AuthUserSnapshot {
+        val providers = providerData
+            .map { it.providerId }
+            .filter { it == GoogleAuthProvider.PROVIDER_ID || it == EmailAuthProvider.PROVIDER_ID }
+            .distinct()
         val provider = resolveAuthProvider(this)
         val verified = isEmailVerified || provider == GoogleAuthProvider.PROVIDER_ID
         return AuthUserSnapshot(
@@ -88,7 +102,8 @@ class AuthManager(private val context: Context) {
             displayName = displayName,
             photoUrl = upgradeGooglePhotoUrl(photoUrl?.toString()),
             authProvider = provider,
-            isEmailVerified = verified
+            isEmailVerified = verified,
+            linkedProviders = providers
         )
     }
 
@@ -223,8 +238,149 @@ class AuthManager(private val context: Context) {
         }
         return runCatching {
             instance.sendPasswordResetEmail(email.trim()).await()
-            "Password reset email sent to ${email.trim()}"
+            "If an eligible account exists for this email, a password reset link will be sent."
         }.recoverCatching { throw IllegalStateException(mapAuthError(it), it) }
+    }
+
+    /**
+     * Links an Email/Password credential to the currently authenticated user (e.g., Google SSO user)
+     * WITHOUT creating a duplicate Firebase account or changing the UID.
+     */
+    suspend fun linkEmailPasswordToCurrentUser(newPassword: String): Result<AuthUserSnapshot> {
+        val user = currentUser ?: return Result.failure(IllegalStateException("Please sign in first."))
+        val email = user.email?.trim()?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("No email address found on this account."))
+        if (newPassword.length < 6) {
+            return Result.failure(IllegalArgumentException("Password must be at least 6 characters."))
+        }
+        return runCatching {
+            val credential = EmailAuthProvider.getCredential(email, newPassword)
+            user.linkWithCredential(credential).await()
+            user.reload().await()
+            val refreshed = auth?.currentUser ?: user
+            reloadTick.value = reloadTick.value + 1
+            refreshed.toSnapshot()
+        }.recoverCatching { err ->
+            val mapped = when (err) {
+                is FirebaseAuthRecentLoginRequiredException ->
+                    "For security, please re-authenticate with Google and try creating your password again."
+                is FirebaseAuthUserCollisionException ->
+                    "An account with this email credential already exists. Please use password reset or contact support."
+                else -> mapAuthError(err)
+            }
+            throw IllegalStateException(mapped, err)
+        }
+    }
+
+    /**
+     * Reauthenticates the current user via Google Credential Manager so sensitive actions
+     * like linking a password or updating password succeed cleanly.
+     */
+    suspend fun reauthenticateWithGoogle(activityContext: Context): Result<Unit> {
+        val user = currentUser ?: return Result.failure(IllegalStateException("Not signed in."))
+        val webClientId = context.getString(R.string.default_web_client_id)
+        if (webClientId.isBlank() || webClientId.startsWith("REPLACE_")) {
+            return Result.failure(IllegalStateException("Google Sign-In is not configured (missing default_web_client_id)."))
+        }
+        return runCatching {
+            val credentialManager = CredentialManager.create(activityContext)
+            val googleIdOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(false)
+                .setServerClientId(webClientId)
+                .setAutoSelectEnabled(false)
+                .build()
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(googleIdOption)
+                .build()
+            val response = credentialManager.getCredential(activityContext, request)
+            val credential = response.credential
+            if (credential is CustomCredential &&
+                credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+            ) {
+                val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
+                val firebaseCred = GoogleAuthProvider.getCredential(googleCred.idToken, null)
+                user.reauthenticate(firebaseCred).await()
+                user.reload().await()
+                reloadTick.value = reloadTick.value + 1
+            } else {
+                throw IllegalStateException("Unsupported credential type returned.")
+            }
+        }.recoverCatching { throw IllegalStateException(mapAuthError(it), it) }
+    }
+
+    /**
+     * Links Google Sign-In to an existing Email/Password account keeping the same UID.
+     */
+    suspend fun linkGoogleToCurrentUser(activityContext: Context): Result<AuthUserSnapshot> {
+        val user = currentUser ?: return Result.failure(IllegalStateException("Not signed in."))
+        val webClientId = context.getString(R.string.default_web_client_id)
+        if (webClientId.isBlank() || webClientId.startsWith("REPLACE_")) {
+            return Result.failure(IllegalStateException("Google Sign-In is not configured (missing default_web_client_id)."))
+        }
+        return runCatching {
+            val credentialManager = CredentialManager.create(activityContext)
+            val googleIdOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(false)
+                .setServerClientId(webClientId)
+                .setAutoSelectEnabled(false)
+                .build()
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(googleIdOption)
+                .build()
+            val response = credentialManager.getCredential(activityContext, request)
+            val credential = response.credential
+            if (credential is CustomCredential &&
+                credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+            ) {
+                val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
+                val firebaseCred = GoogleAuthProvider.getCredential(googleCred.idToken, null)
+                user.linkWithCredential(firebaseCred).await()
+                user.reload().await()
+                val refreshed = auth?.currentUser ?: user
+                reloadTick.value = reloadTick.value + 1
+                refreshed.toSnapshot()
+            } else {
+                throw IllegalStateException("Unsupported credential type returned.")
+            }
+        }.recoverCatching { err ->
+            val mapped = when (err) {
+                is FirebaseAuthUserCollisionException ->
+                    "This Google account is already linked to another Noir account."
+                else -> mapAuthError(err)
+            }
+            throw IllegalStateException(mapped, err)
+        }
+    }
+
+    /**
+     * Updates the current user's password. If [currentPassword] is provided, reauthenticates first
+     * using [EmailAuthProvider] before calling [FirebaseUser.updatePassword].
+     */
+    suspend fun changePassword(currentPassword: String?, newPassword: String): Result<AuthUserSnapshot> {
+        val user = currentUser ?: return Result.failure(IllegalStateException("Not signed in."))
+        val email = user.email?.trim()?.takeIf { it.isNotBlank() }
+            ?: return Result.failure(IllegalStateException("No email address associated with this account."))
+        if (newPassword.length < 6) {
+            return Result.failure(IllegalArgumentException("New password must be at least 6 characters."))
+        }
+        return runCatching {
+            if (!currentPassword.isNullOrEmpty()) {
+                val cred = EmailAuthProvider.getCredential(email, currentPassword)
+                user.reauthenticate(cred).await()
+            }
+            user.updatePassword(newPassword).await()
+            user.reload().await()
+            val refreshed = auth?.currentUser ?: user
+            reloadTick.value = reloadTick.value + 1
+            refreshed.toSnapshot()
+        }.recoverCatching { err ->
+            val mapped = when (err) {
+                is FirebaseAuthRecentLoginRequiredException ->
+                    "REAUTH_REQUIRED: Please re-authenticate and try again."
+                else -> mapAuthError(err)
+            }
+            throw IllegalStateException(mapped, err)
+        }
     }
 
     suspend fun sendPasswordReset(email: String): AuthResult {

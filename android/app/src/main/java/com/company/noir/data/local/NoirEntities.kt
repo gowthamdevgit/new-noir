@@ -101,3 +101,31 @@ data class AudioSyncConfigEntity(
     val anchorsJson: String = "[]",
     val updatedAtEpochMs: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "saved_external_audio")
+data class SavedExternalAudioEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val contentId: String,
+    val tmdbId: Int? = null,
+    val imdbId: String? = null,
+    val movieTitle: String,
+    val posterUrl: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val sourceIdentifier: String,
+    val audioTrackId: String,
+    val language: String,
+    val codec: String? = null,
+    val channels: String? = null,
+    val bitrate: Int? = null,
+    val durationMs: Long = 0L,
+    val audioOffsetMs: Long = 0L,
+    val relativeFilePath: String,
+    val fileSize: Long = 0L,
+    val downloadStatus: String = "READY", // READY, DOWNLOADING, FAILED
+    val downloadedBytes: Long = 0L,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val lastPlayedAt: Long = 0L
+)
